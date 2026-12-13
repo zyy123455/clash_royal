@@ -16,18 +16,18 @@
 // M8：全域存檔資料（啟動載入、結算更新、退出寫回）
 static SaveData g_save;
 
-// --- 手牌列 ---
-#define HAND_Y        600
-#define HAND_X        440
-#define CARD_W        90
-#define CARD_H        100
-#define CARD_GAP      10
+// --- 手牌列（加大版：112×126，水平居中）---
+#define HAND_Y        584
+#define HAND_X        395
+#define CARD_W        112
+#define CARD_H        126
+#define CARD_GAP      14
 
-// --- 圣水條 ---
-#define ELIXIR_X      60
-#define ELIXIR_Y      100
-#define ELIXIR_W      30
-#define ELIXIR_H      440
+// --- 圣水條（加大版：42×500）---
+#define ELIXIR_X      48
+#define ELIXIR_Y      70
+#define ELIXIR_W      42
+#define ELIXIR_H      500
 
 // --- 出牌特效（部署回饋）---
 #define MAX_EFFECTS   8
@@ -183,6 +183,7 @@ int main(int argc, char *argv[])
     int stStage = 0;
     int stFrames = 0;   // M8: 幀計數（首幀初始化耗時長，截圖前需確認已繪製足夠幀）
 
+    SetConfigFlags(FLAG_MSAA_4X_HINT);   // 4x 多重取樣抗鋸齒：圓形與線條邊緣更平滑（必須在 InitWindow 前設定）
     InitWindow(screenWidth, screenHeight, "Candy Royale");
     SetTargetFPS(60);
 
@@ -520,7 +521,10 @@ int main(int argc, char *argv[])
                 if (game.lastEnemyCard == CARD_FIREBALL)
                     render_spawn_fireball(game.lastEnemyX, game.lastEnemyY, ed->spellRadius);
                 else if (game.lastEnemyCard == CARD_ROCKET)
-                    render_spawn_rocket(game.lastEnemyX, game.lastEnemyY, ed->spellRadius);
+                    render_launch_rocket(
+                        E_KING_X + TOWER_W / 2.0f,
+                        E_KING_Y + TOWER_H / 2.0f,
+                        game.lastEnemyX, game.lastEnemyY, ed->spellRadius);
                 else if (game.lastEnemyCard == CARD_ZAP)
                     render_spawn_zap(game.lastEnemyX, game.lastEnemyY, ed->spellRadius);
                 else if (game.lastEnemyCard == CARD_GOBLIN_BARREL)
@@ -622,7 +626,10 @@ int main(int argc, char *argv[])
                             if (c == CARD_FIREBALL)
                                 render_spawn_fireball(mouse.x, mouse.y, def->spellRadius);
                             else if (c == CARD_ROCKET)
-                                render_spawn_rocket(mouse.x, mouse.y, def->spellRadius);
+                                render_launch_rocket(
+                                    P_KING_X + TOWER_W / 2.0f,
+                                    P_KING_Y + TOWER_H / 2.0f,
+                                    mouse.x, mouse.y, def->spellRadius);
                             else if (c == CARD_ZAP)
                                 render_spawn_zap(mouse.x, mouse.y, def->spellRadius);
                             else if (c == CARD_GOBLIN_BARREL)
@@ -802,8 +809,8 @@ int main(int argc, char *argv[])
 
             // --- 下一張卡牌預覽（手牌右側，較小；M3d 糖果卡框）---
             {
-                const int NEXT_W = 60;
-                const int NEXT_H = 70;
+                const int NEXT_W = 72;
+                const int NEXT_H = 84;
                 int nx = HAND_X + HAND_SIZE * (CARD_W + CARD_GAP) + 10;
                 int ny = HAND_Y + (CARD_H - NEXT_H) / 2;
                 CardType nextC = game_get_next_card(&game);
@@ -816,12 +823,11 @@ int main(int argc, char *argv[])
                                  nextC, ndef ? ndef->elixir : 0, true, false);
             }
 
-            // 提示文字（置中，位於戰場與手牌之間，避免與卡牌名稱重疊）
+            // 提示文字（左下角、聖水管下方空地；分兩行避免與手牌重疊）
             DrawFPS(10, 10);
             {
-                const char *hint = "Select a card, then click to deploy; spells can be thrown anywhere";
-                int hw = MeasureText(hint, 15);
-                DrawText(hint, (screenWidth - hw) / 2, 558, 15, GRAY);
+                DrawText("Select a card, then click to deploy;", 20, 618, 13, GRAY);
+                DrawText("spells can be thrown anywhere", 20, 638, 13, GRAY);
             }
 
             // 遊戲結束畫面（M3e 糖果包裝：巧克力框＋奶油面板＋彩帶）
