@@ -18,6 +18,10 @@
 #define PRINCESS_TOWER_HP 3052.0f
 #define KING_TOWER_HP     4824.0f
 
+// 自己蓋的建築（加農砲／電塔）隨時間自動掉血速率（HP/秒）。
+// 場上公主塔／國王塔不掉血；只有玩家部署的建築會融化。
+#define BUILDING_DECAY_RATE  8.0f
+
 // --- 遊戲階段 ---
 typedef enum {
     PHASE_PLAYING,   // 進行中

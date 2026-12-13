@@ -278,12 +278,29 @@ static void acquire_target(Unit *u, Unit *units, const struct GameState *g)
         return;
     }
 
-    // 一般：索敵範圍內找最近可打的敵方小兵或建築
-    // （皇室戰爭規則：防禦建築會吸引附近敵方小兵，地面／飛行單位皆然；
-    //   建築「能否攻擊空中」只影響它開不打得到，不影響它吸不吸引；
-    //   隱藏電塔揭曉前不能被鎖定）
-    int bestUnit = -1;
+    // 一般：皇室戰爭規則 — 防禦建築會吸引附近敵方小兵：
+    // 索敵範圍內有可打的敵方建築 → 優先打最近的建築
+    // （隱藏電塔揭曉前不能被鎖定；建築不會飛，無對空限制問題）
+    int bestB = -1;
     float bestD2 = AGGRO_RANGE * AGGRO_RANGE;
+    for (int i = 0; i < MAX_UNITS; i++) {
+        const Unit *t = &units[i];
+        if (!t->alive) continue;
+        if (t->team == u->team) continue;
+        if (!t->isBuilding) continue;
+        if (t->hidden) continue;                   // 隱藏電塔：不能鎖定
+        float d2 = dist2(u->x, u->y, t->x, t->y);
+        if (d2 < bestD2) { bestD2 = d2; bestB = i; }
+    }
+    if (bestB >= 0) {
+        u->targetType = TARGET_UNIT;
+        u->targetIndex = bestB;
+        return;
+    }
+
+    // 無建築可打 → 索敵範圍內找最近可打的敵方小兵
+    int bestUnit = -1;
+    bestD2 = AGGRO_RANGE * AGGRO_RANGE;
     for (int i = 0; i < MAX_UNITS; i++) {
         const Unit *t = &units[i];
         if (!t->alive) continue;
@@ -446,6 +463,14 @@ void units_update(Unit *units, struct GameState *g, float dt)
         }
     }
 
+    // 1c. 自己蓋的建築隨時間自動掉血（加農砲／電塔；場上公主塔／國王塔不掉血）
+    for (int i = 0; i < MAX_UNITS; i++) {
+        Unit *b = &units[i];
+        if (!b->alive || !b->isBuilding) continue;
+        b->hp -= BUILDING_DECAY_RATE * dt;
+        if (b->hp <= 0.0f) units_kill(b, units, g);
+    }
+
     // 2. 小兵更新
     for (int i = 0; i < MAX_UNITS; i++) {
         Unit *u = &units[i];
@@ -462,6 +487,24 @@ void units_update(Unit *units, struct GameState *g, float dt)
             acquire_target(u, units, g);
         }
         if (u->targetType == TARGET_NONE) continue;   // 無目標，待機
+
+        // 建築吸引（皇室戰爭規則）：目前目標不是建築（小兵或塔），
+        // 且索敵範圍內出現可打的敵方建築 → 立刻轉火建築
+        // （建築放下時即時生效，不用等目標失效）
+        bool onBuilding = (u->targetType == TARGET_UNIT &&
+                           units[u->targetIndex].isBuilding);
+        if (!onBuilding) {
+            for (int j = 0; j < MAX_UNITS; j++) {
+                const Unit *b = &units[j];
+                if (!b->alive || b->team == u->team) continue;
+                if (!b->isBuilding || b->hidden) continue;
+                float d2 = dist2(u->x, u->y, b->x, b->y);
+                if (d2 <= AGGRO_RANGE * AGGRO_RANGE) {
+                    acquire_target(u, units, g);
+                    break;
+                }
+            }
+        }
 
         float tx, ty;
         if (!target_pos(u, units, g, &tx, &ty)) {
