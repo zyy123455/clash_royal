@@ -32,10 +32,16 @@ static const Color SPRINKLE_COLORS[5] = {
     { 255, 140, 200, 255 },   //  桃紅
 };
 
+// 前向宣告：調色與柔和陰影工具（橋樑、河流、防御塔共用）
+static Color col_lighten(Color c, float amt);
+static void draw_soft_shadow(float cx, float cy, float rx, float ry);
+
 // 單座威化餅橋（糖果草原主題）
 static void draw_bridge_wafer(float x)
 {
     Rectangle r = { x, RIVER_Y, BRIDGE_W, RIVER_H };
+    // 橋樑落在河面上的柔和陰影
+    DrawRectangle((int)x + 3, (int)RIVER_Y + 4, (int)BRIDGE_W, (int)RIVER_H, (Color){ 0, 0, 0, 46 });
     DrawRectangleRec(r, (Color){ 216, 170, 112, 255 });          // 威化餅底色
 
     // 威化餅網格紋
@@ -47,12 +53,16 @@ static void draw_bridge_wafer(float x)
 
     // 橋緣（烤色）
     DrawRectangleLinesEx(r, 2, (Color){ 150, 105, 62, 255 });
+    // 橋面頂緣高光
+    DrawRectangle((int)x + 2, (int)RIVER_Y + 2, (int)BRIDGE_W - 4, 1, (Color){ 245, 210, 160, 255 });
 }
 
 // 單座拐杖糖橋（糖霜冰川主題）：白底＋紅色斜紋
 static void draw_bridge_cane(float x)
 {
     Rectangle r = { x, RIVER_Y, BRIDGE_W, RIVER_H };
+    // 橋樑落在河面上的柔和陰影
+    DrawRectangle((int)x + 3, (int)RIVER_Y + 4, (int)BRIDGE_W, (int)RIVER_H, (Color){ 0, 0, 0, 46 });
     DrawRectangleRec(r, (Color){ 248, 248, 252, 255 });          // 白底
 
     // 紅色斜紋（45 度）——用裁剪視窗限制在橋面內，避免斜線溢出到河流上
@@ -179,6 +189,9 @@ void render_draw_arena(ArenaTheme theme)
     // 河岸
     DrawRectangle((int)ARENA_X, (int)RIVER_Y, ARENA_W, 2, bankCol);
     DrawRectangle((int)ARENA_X, (int)(RIVER_Y + RIVER_H) - 2, ARENA_W, 2, bankCol);
+    // 水面頂緣反光＋河床投影
+    DrawRectangle((int)ARENA_X, (int)RIVER_Y + 2, ARENA_W, 1, col_lighten(riverBase, 0.22f));
+    DrawRectangle((int)ARENA_X, (int)(RIVER_Y + RIVER_H), ARENA_W, 3, (Color){ 0, 0, 0, 22 });
 
     // --- 橋 ---
     if (!frost) {
@@ -201,18 +214,27 @@ void render_draw_arena(ArenaTheme theme)
 // M3b：塔（杯子蛋糕公主塔 / 加皇冠國王塔）
 // ============================================================
 
-// 血條（塔正上方）
-static void draw_tower_hpbar(float x, float y, const Tower *t)
+// 血條（塔正上方）；敵方＝紅色血條，我方＝綠→黃→紅（依剩餘血量）
+static void draw_tower_hpbar(float x, float y, const Tower *t, int team)
 {
     if (t->destroyed) return;
     float ratio = t->hp / t->maxHp;
     int barW = (int)TOWER_W, barH = 5;
     int bx = (int)x, by = (int)y - barH - 3;
     DrawRectangle(bx, by, barW, barH, (Color){ 60, 40, 30, 220 });
-    DrawRectangle(bx, by, (int)(barW * ratio), barH,
-        ratio > 0.5f ? (Color){ 110, 220, 110, 255 }
-      : ratio > 0.25f ? (Color){ 255, 180, 60, 255 }
-                      : (Color){ 240, 80, 80, 255 });
+    Color fill;
+    if (team == TEAM_ENEMY) {
+        // 敵方：紅色（亮紅→暗紅，依剩餘血量）
+        fill = ratio > 0.5f  ? (Color){ 255, 80, 80, 255 }
+             : ratio > 0.25f ? (Color){ 220, 50, 50, 255 }
+                             : (Color){ 170, 30, 30, 255 };
+    } else {
+        // 我方：綠→黃→紅
+        fill = ratio > 0.5f  ? (Color){ 110, 220, 110, 255 }
+             : ratio > 0.25f ? (Color){ 255, 180, 60, 255 }
+                             : (Color){ 240, 80, 80, 255 };
+    }
+    DrawRectangle(bx, by, (int)(barW * ratio), barH, fill);
     DrawRectangleLines(bx, by, barW, barH, (Color){ 40, 25, 18, 255 });
 }
 
@@ -229,6 +251,11 @@ static void draw_cupcake(float x, float y, bool king,
 
     // 糖霜圓頂（先畫，下半之後被糖紙遮）
     DrawCircle((int)cx, (int)domeY, (int)domeR, frost);
+    // 左上方受光的兩層漸層高光（模擬糖霜圓頂的球體感）
+    DrawCircle((int)(cx - domeR * 0.12f), (int)(domeY - domeR * 0.12f), (int)(domeR * 0.82f),
+               col_lighten(frost, 0.18f));
+    DrawCircle((int)(cx - domeR * 0.20f), (int)(domeY - domeR * 0.20f), (int)(domeR * 0.55f),
+               col_lighten(frost, 0.34f));
     DrawCircleLines((int)cx, (int)domeY, (int)domeR, frostDark);
     // 糖霜螺旋紋（兩圈小弧）
     DrawCircleLines((int)cx, (int)domeY, (int)(domeR * 0.62f), frostDark);
@@ -245,6 +272,11 @@ static void draw_cupcake(float x, float y, bool king,
         float sx = x + 3 + i * (W - 6) / 5.0f;
         DrawRectangle((int)sx, (int)wrapTop + 1, 1, (int)wrapH - 1, wrapDark);
     }
+    // 糖紙左側受光、右側背光（圓柱體感光）
+    DrawRectangle((int)(x + 6), (int)wrapTop + 2, (int)((W - 12) * 0.22f), (int)(wrapH - 4),
+                  (Color){ 255, 255, 255, 42 });
+    DrawRectangle((int)(x + 3 + (W - 6) * 0.66f), (int)wrapTop + 1,
+                  (int)((W - 6) * 0.30f), (int)wrapH - 2, (Color){ 0, 0, 0, 34 });
     DrawRectangleLines((int)(x + 3), (int)wrapTop, (int)(W - 6), (int)wrapH, wrapDark);
 
     // 頂部裝飾：國王=皇冠，公主=櫻桃
@@ -294,12 +326,16 @@ void render_draw_tower(float x, float y, const Tower *t, int team, bool king)
     Color frost     = team == TEAM_PLAYER ? (Color){ 165, 200, 255, 255 }: (Color){ 255, 180, 185, 255 };
     Color frostDark = team == TEAM_PLAYER ? (Color){ 110, 150, 230, 255 }: (Color){ 230, 120, 130, 255 };
 
+    // 塔底柔和陰影（讓塔「站」在場地上）
+    draw_soft_shadow(x + TOWER_W / 2.0f, y + TOWER_H - 2.0f,
+                     TOWER_W * 0.58f, TOWER_H * 0.13f);
+
     if (t->destroyed) {
         draw_tower_ruins(x, y, wrap);
         return;
     }
     draw_cupcake(x, y, king, wrap, wrapDark, frost, frostDark);
-    draw_tower_hpbar(x, y, t);
+    draw_tower_hpbar(x, y, t, team);
 }
 
 // ============================================================
@@ -319,44 +355,6 @@ static Color col_lighten(Color c, float amt)
     };
 }
 
-// 軟糖立體身體：底色＋柔和大漸層（左上方受光）＋高光點＋描邊。
-// 取代原本「平面圓＋單色圈」，讓角色有 Q 彈糖果的 3D 質感。
-static void draw_gummy_body(float cx, float cy, float r, Color base, Color outline)
-{
-    int ir = (int)r;
-    // 底色
-    DrawCircle((int)cx, (int)cy, ir, base);
-    // 柔和大漸層：兩層略亮的圓往左上方偏移，模擬受光；
-    // 右下方未被蓋到的底色自然形成陰影面
-    DrawCircle((int)(cx - r * 0.10f), (int)(cy - r * 0.10f), (int)(r * 0.84f),
-               col_lighten(base, 0.16f));
-    DrawCircle((int)(cx - r * 0.16f), (int)(cy - r * 0.16f), (int)(r * 0.60f),
-               col_lighten(base, 0.32f));
-    // 高光點（左上方白色鏡面反射）
-    DrawCircle((int)(cx - r * 0.32f), (int)(cy - r * 0.34f), (int)(r * 0.20f),
-               (Color){ 255, 255, 255, 210 });
-    // 描邊
-    DrawCircleLines((int)cx, (int)cy, ir, outline);
-}
-
-// 眼睛：隨身體縮放、加白眼底與高光，讓角色更有神更可愛
-static void draw_eyes(float cx, float cy, float r, float spread, float drop)
-{
-    Color ink = { 45, 30, 30, 255 };
-    float ex = r * spread, ey = cy - r * drop;
-    float er = r * 0.17f;                 // 眼徑隨身體大小縮放
-    if (er < 1.6f) er = 1.6f;
-    // 白眼底（讓眼睛更亮更有神）
-    DrawCircle((int)(cx - ex), (int)ey, (int)(er + 1.2f), (Color){ 255, 255, 255, 235 });
-    DrawCircle((int)(cx + ex), (int)ey, (int)(er + 1.2f), (Color){ 255, 255, 255, 235 });
-    // 瞳孔
-    DrawCircle((int)(cx - ex), (int)ey, (int)er, ink);
-    DrawCircle((int)(cx + ex), (int)ey, (int)er, ink);
-    // 高光點
-    DrawCircle((int)(cx - ex) - 1, (int)ey - 1, 1, (Color){ 255, 255, 255, 220 });
-    DrawCircle((int)(cx + ex) - 1, (int)ey - 1, 1, (Color){ 255, 255, 255, 220 });
-}
-
 // 陣營色：我方＝藍莓藍、敵方＝草莓紅
 static Color team_color(int team)
 {
@@ -371,6 +369,14 @@ static void draw_team_ring(float cx, float cy, float r, int team)
                 (Color){ c.r, c.g, c.b, 120 });
     DrawEllipseLines((int)cx, (int)(cy + r * 0.9f), (int)(r * 1.25f), (int)(r * 0.5f), c);
     DrawEllipseLines((int)cx, (int)(cy + r * 0.9f), (int)(r * 1.25f) - 2, (int)(r * 0.5f) - 2, c);
+}
+
+// 柔和陰影：三層橢圓由淡到濃堆疊，模擬軟邊投影
+static void draw_soft_shadow(float cx, float cy, float rx, float ry)
+{
+    DrawEllipse((int)cx, (int)cy, (int)(rx * 1.2f), (int)(ry * 1.2f), (Color){ 0, 0, 0, 24 });
+    DrawEllipse((int)cx, (int)cy, (int)(rx * 0.9f), (int)(ry * 0.9f), (Color){ 0, 0, 0, 38 });
+    DrawEllipse((int)cx, (int)cy, (int)(rx * 0.55f), (int)(ry * 0.55f), (Color){ 0, 0, 0, 52 });
 }
 
 // 向前宣告（定義在檔後）
@@ -505,6 +511,9 @@ void render_draw_fx(const GameState *g)
     }
 }
 
+// 前向宣告：場上單位與卡牌圖示共用像素造型（定義於本檔下方）
+static void draw_card_map(CardType c, float cx, float cy, float s, unsigned char alpha);
+
 void render_draw_unit(const Unit *u)
 {
     if (!u->alive) return;
@@ -517,10 +526,13 @@ void render_draw_unit(const Unit *u)
     float r = u->radius * punch;
     if (u->card == CARD_GIANT) r *= 1.35f;
 
-    // 飛行陰影＋浮空偏移
+    // 飛行陰影＋浮空偏移（地面單位也有柔和腳影）
     float lift = u->flying ? (5.0f + sinf(t * 5.0f + u->x * 0.1f) * 1.5f) : 0.0f;
-    if (u->flying)
-        DrawCircle((int)u->x, (int)u->y + (int)(0.5f * TILE_PX), (int)r, (Color){ 0, 0, 0, 60 });
+    if (!u->hidden) {
+        float shY = u->y + (u->flying ? 0.5f * TILE_PX : r * 0.8f);
+        float shK = u->flying ? 0.75f : 1.0f;
+        draw_soft_shadow(u->x, shY, r * 1.15f * shK, r * 0.40f * shK);
+    }
 
     float cx = u->x, cy = u->y - lift;
 
@@ -537,221 +549,41 @@ void render_draw_unit(const Unit *u)
         draw_team_ring(cx, u->y, r, u->team);
     }
 
-    switch (u->card) {
-    case CARD_SKELETONS: {   // 骨頭棉花糖：白圓＋眼窩＋肋骨線
-        Color bone = { 245, 240, 230, 255 };
-        draw_gummy_body(cx, cy, r, bone, (Color){ 180, 170, 160, 255 });
-        draw_eyes(cx, cy, r, 0.35f, 0.25f);
-        DrawRectangle((int)(cx - r * 0.5f), (int)(cy + r * 0.3f), (int)(r), 1, (Color){ 180, 170, 160, 255 });
-        DrawRectangle((int)(cx - r * 0.4f), (int)(cy + r * 0.55f), (int)(r * 0.8f), 1, (Color){ 180, 170, 160, 255 });
-        break;
-    }
-    case CARD_KNIGHT: {      // 巧克力騎士：棕身＋鋼盔＋劍
-        Color choc = { 138, 90, 51, 255 };
-        draw_gummy_body(cx, cy, r, choc, (Color){ 90, 55, 30, 255 });
-        // 鋼盔
-        DrawRectangle((int)(cx - r * 0.8f), (int)(cy - r * 0.9f), (int)(r * 1.6f), (int)(r * 0.5f), (Color){ 170, 175, 185, 255 });
-        DrawRectangleLines((int)(cx - r * 0.8f), (int)(cy - r * 0.9f), (int)(r * 1.6f), (int)(r * 0.5f), (Color){ 110, 115, 125, 255 });
-        draw_eyes(cx, cy, r, 0.35f, 0.15f);
-        // 劍
-        DrawRectangle((int)(cx + r * 0.9f), (int)(cy - r * 0.2f), 2, (int)(r * 1.1f), (Color){ 200, 205, 215, 255 });
-        break;
-    }
-    case CARD_ARCHERS: {     // 薄荷弓箭手：綠身＋兜帽＋弓
-        Color mint = { 125, 216, 125, 255 };
-        draw_gummy_body(cx, cy, r, mint, (Color){ 70, 160, 80, 255 });
-        // 兜帽
-        DrawCircleLines((int)cx, (int)(cy - r * 0.2f), (int)(r * 0.9f), (Color){ 50, 130, 60, 255 });
-        draw_eyes(cx, cy, r, 0.32f, 0.2f);
-        // 弓（右側弧）
-        DrawCircleLines((int)(cx + r * 1.1f), (int)cy, (int)(r * 0.8f), (Color){ 140, 90, 40, 255 });
-        break;
-    }
-    case CARD_GOBLINS: {     // 綠色軟糖哥布林：尖耳＋怒眼
-        Color gum = { 108, 194, 74, 255 };
-        draw_gummy_body(cx, cy, r, gum, (Color){ 60, 140, 45, 255 });
-        // 尖耳
-        DrawTriangle((Vector2){ cx - r * 0.7f, cy - r * 0.4f }, (Vector2){ cx - r * 1.3f, cy - r * 1.1f }, (Vector2){ cx - r * 0.3f, cy - r * 0.9f }, gum);
-        DrawTriangle((Vector2){ cx + r * 0.7f, cy - r * 0.4f }, (Vector2){ cx + r * 1.3f, cy - r * 1.1f }, (Vector2){ cx + r * 0.3f, cy - r * 0.9f }, gum);
-        draw_eyes(cx, cy, r, 0.32f, 0.2f);
-        break;
-    }
-    case CARD_CANNON: {      // 加農砲：木底座＋鐵炮管（建築，僅地面）
-        // 木底座
-        DrawRectangle((int)(cx - r), (int)(cy + r * 0.1f), (int)(r * 2), (int)(r * 0.8f),
-                      (Color){ 120, 80, 45, 255 });
-        DrawRectangleLines((int)(cx - r), (int)(cy + r * 0.1f), (int)(r * 2), (int)(r * 0.8f),
-                           (Color){ 80, 50, 25, 255 });
-        // 炮管（朝上）
-        DrawRectangle((int)(cx - r * 0.35f), (int)(cy - r * 1.1f), (int)(r * 0.7f), (int)(r * 1.3f),
-                      (Color){ 110, 115, 125, 255 });
-        DrawRectangleLines((int)(cx - r * 0.35f), (int)(cy - r * 1.1f), (int)(r * 0.7f), (int)(r * 1.3f),
-                           (Color){ 70, 75, 85, 255 });
-        // 炮口
-        DrawCircle((int)cx, (int)(cy - r * 1.1f), (int)(r * 0.4f), (Color){ 60, 65, 75, 255 });
-        break;
-    }
-    case CARD_GIANT: {       // 焦糖巨人：大身＋皮帶＋怒眼
-        Color caram = { 217, 139, 58, 255 };
-        draw_gummy_body(cx, cy, r, caram, (Color){ 150, 90, 35, 255 });
-        // 皮帶
-        DrawRectangle((int)(cx - r), (int)(cy + r * 0.4f), (int)(r * 2), (int)(r * 0.3f), (Color){ 90, 55, 30, 255 });
-        draw_eyes(cx, cy, r, 0.3f, 0.25f);
-        break;
-    }
-    case CARD_TESLA: {       // 電塔：線圈塔＋頂部電弧（建築，隱藏，對空）
-        // 隱藏時整體半透明（ga）
-        unsigned char a = (unsigned char)(255.0f * ga);
-        // 底座
-        DrawRectangle((int)(cx - r), (int)(cy + r * 0.2f), (int)(r * 2), (int)(r * 0.7f),
-                      (Color){ 90, 95, 110, a });
-        DrawRectangleLines((int)(cx - r), (int)(cy + r * 0.2f), (int)(r * 2), (int)(r * 0.7f),
-                           (Color){ 60, 65, 80, a });
-        // 線圈柱
-        DrawRectangle((int)(cx - r * 0.2f), (int)(cy - r * 1.0f), (int)(r * 0.4f), (int)(r * 1.2f),
-                      (Color){ 130, 135, 150, a });
-        // 銅線圈（兩環）
-        DrawCircleLines((int)cx, (int)(cy - r * 0.35f), (int)(r * 0.5f), (Color){ 200, 140, 60, a });
-        DrawCircleLines((int)cx, (int)(cy - r * 0.75f), (int)(r * 0.4f), (Color){ 200, 140, 60, a });
-        // 頂部電球＋電弧
-        DrawCircle((int)cx, (int)(cy - r * 1.2f), (int)(r * 0.42f), (Color){ 120, 220, 255, a });
-        DrawCircleLines((int)cx, (int)(cy - r * 1.2f), (int)(r * 0.42f), (Color){ 60, 160, 220, a });
-        DrawLineEx((Vector2){ cx - r * 0.5f, cy - r * 1.5f },
-                   (Vector2){ cx + r * 0.5f, cy - r * 1.0f }, 2, (Color){ 180, 240, 255, a });
-        break;
-    }
-    case CARD_BABY_DRAGON: { // 幼龍：青綠身＋拍動翅膀＋小角（飛行濺射）
-        Color teal = { 90, 200, 190, 255 };
-        float flap = sinf(t * 12.0f + u->x * 0.2f) * 0.4f;
-        Color wing = { 235, 250, 245, 220 };
-        DrawEllipse((int)(cx - r * 1.3f), (int)(cy - flap * 4), (int)(r * 0.9f), (int)(r * 0.45f), wing);
-        DrawEllipse((int)(cx + r * 1.3f), (int)(cy - flap * 4), (int)(r * 0.9f), (int)(r * 0.45f), wing);
-        draw_gummy_body(cx, cy, r, teal, (Color){ 45, 140, 130, 255 });
-        // 小角
-        DrawTriangle((Vector2){ cx - r * 0.5f, cy - r * 0.7f },
-                     (Vector2){ cx - r * 0.15f, cy - r * 0.85f },
-                     (Vector2){ cx - r * 0.45f, cy - r * 1.3f },
-                     (Color){ 240, 240, 230, 255 });
-        DrawTriangle((Vector2){ cx + r * 0.5f, cy - r * 0.7f },
-                     (Vector2){ cx + r * 0.15f, cy - r * 0.85f },
-                     (Vector2){ cx + r * 0.45f, cy - r * 1.3f },
-                     (Color){ 240, 240, 230, 255 });
-        draw_eyes(cx, cy, r, 0.32f, 0.2f);
-        break;
-    }
-    case CARD_VALKYRIE: {   // 女武神：草莓紅身＋頭盔＋雙斧（360° 濺射）
-        Color straw = { 255, 140, 160, 255 };
-        draw_gummy_body(cx, cy, r, straw, (Color){ 200, 70, 100, 255 });
-        // 頭盔（銀色弧＋紅羽）
-        DrawCircleLines((int)cx, (int)(cy - r * 0.3f), (int)(r * 0.85f),
-                        (Color){ 190, 195, 205, 255 });
-        DrawLineEx((Vector2){ cx, cy - r * 1.1f },
-                   (Vector2){ cx, cy - r * 1.6f }, 3, (Color){ 230, 80, 80, 255 });
-        draw_eyes(cx, cy, r, 0.32f, 0.2f);
-        // 雙斧（兩側）
-        DrawRectangle((int)(cx - r * 1.3f), (int)(cy - r * 0.1f), 3, (int)(r * 0.9f),
-                      (Color){ 150, 100, 60, 255 });
-        DrawRectangle((int)(cx + r * 1.3f - 3), (int)(cy - r * 0.1f), 3, (int)(r * 0.9f),
-                      (Color){ 150, 100, 60, 255 });
-        DrawCircle((int)(cx - r * 1.3f), (int)(cy - r * 0.2f), (int)(r * 0.3f),
-                   (Color){ 200, 205, 215, 255 });
-        DrawCircle((int)(cx + r * 1.3f), (int)(cy - r * 0.2f), (int)(r * 0.3f),
-                   (Color){ 200, 205, 215, 255 });
-        break;
-    }
-    case CARD_HOG_RIDER: {  // 飛斧騎士：古銅身＋頭巾＋斧頭（只打建築，快速）
-        Color bronze = { 220, 150, 90, 255 };
-        draw_gummy_body(cx, cy, r, bronze, (Color){ 160, 100, 50, 255 });
-        // 頭巾（深紅）
-        DrawRectangle((int)(cx - r * 0.9f), (int)(cy - r * 1.0f), (int)(r * 1.8f), (int)(r * 0.4f),
-                      (Color){ 180, 50, 50, 255 });
-        draw_eyes(cx, cy, r, 0.3f, 0.2f);
-        // 斧頭（右側：木柄＋斧刃）
-        DrawRectangle((int)(cx + r * 0.9f), (int)(cy - r * 0.6f), 3, (int)(r * 1.4f),
-                      (Color){ 130, 85, 45, 255 });
-        DrawTriangle((Vector2){ cx + r * 0.9f, cy - r * 0.6f },
-                     (Vector2){ cx + r * 1.7f, cy - r * 0.9f },
-                     (Vector2){ cx + r * 1.7f, cy - r * 0.1f },
-                     (Color){ 190, 195, 205, 255 });
-        break;
-    }
-    case CARD_MINI_PEKKA: { // 迷你皮卡：深藍鐵甲身＋單眼＋大劍（高傷近戰）
-        Color steel = { 70, 90, 140, 255 };
-        draw_gummy_body(cx, cy, r, steel, (Color){ 40, 55, 95, 255 });
-        // 頭盔頂（深藍弧）
-        DrawCircleLines((int)cx, (int)(cy - r * 0.25f), (int)(r * 0.9f),
-                        (Color){ 45, 60, 105, 255 });
-        // 單眼（黃色獨眼）
-        DrawCircle((int)cx, (int)(cy - r * 0.15f), (int)(r * 0.28f),
-                   (Color){ 255, 220, 80, 255 });
-        DrawCircle((int)cx, (int)(cy - r * 0.15f), (int)(r * 0.12f),
-                   (Color){ 60, 40, 20, 255 });
-        // 大劍（右側：銀刃＋金柄）
-        DrawRectangle((int)(cx + r * 0.9f), (int)(cy - r * 1.0f), (int)(r * 0.35f), (int)(r * 1.5f),
-                      (Color){ 200, 205, 215, 255 });
-        DrawRectangle((int)(cx + r * 0.85f), (int)(cy + r * 0.4f), (int)(r * 0.5f), (int)(r * 0.25f),
-                      (Color){ 220, 180, 60, 255 });
-        break;
-    }
-    case CARD_MUSKETEER: { // 火槍手：乳白身＋氈帽＋長槍管（遠程單體）
-        Color cream = { 250, 240, 220, 255 };
-        draw_gummy_body(cx, cy, r, cream, (Color){ 190, 170, 140, 255 });
-        // 氈帽（深藍寬簷＋紅羽毛）
-        DrawRectangle((int)(cx - r * 0.9f), (int)(cy - r * 0.95f), (int)(r * 1.8f), (int)(r * 0.3f),
-                      (Color){ 70, 80, 140, 255 });
-        DrawRectangle((int)(cx - r * 0.5f), (int)(cy - r * 1.45f), (int)(r), (int)(r * 0.55f),
-                      (Color){ 70, 80, 140, 255 });
-        DrawLineEx((Vector2){ cx + r * 0.4f, cy - r * 1.4f },
-                   (Vector2){ cx + r * 0.9f, cy - r * 1.9f }, 2, (Color){ 240, 90, 90, 255 });
-        draw_eyes(cx, cy, r, 0.3f, 0.2f);
-        // 長槍管（右側）
-        DrawRectangle((int)(cx + r * 0.9f), (int)(cy - r * 0.1f), 2, (int)(r * 1.3f),
-                      (Color){ 120, 125, 135, 255 });
-        break;
-    }
-    case CARD_BALLOON: {    // 氣球：深紅球體＋吊籃＋炸彈掛鉤（飛行，死亡爆裂）
-        Color red = { 220, 70, 70, 255 };
-        // 球體（立體軟糖質感）
-        draw_gummy_body(cx, cy - r * 0.25f, r * 1.05f, red, (Color){ 150, 40, 40, 255 });
-        // 吊籃（棕色小方塊）
-        DrawRectangle((int)(cx - r * 0.45f), (int)(cy + r * 0.75f), (int)(r * 0.9f), (int)(r * 0.5f),
-                      (Color){ 140, 95, 55, 255 });
-        DrawRectangleLines((int)(cx - r * 0.45f), (int)(cy + r * 0.75f), (int)(r * 0.9f), (int)(r * 0.5f),
-                           (Color){ 95, 60, 35, 255 });
-        // 連接繩
-        DrawLineEx((Vector2){ cx - r * 0.3f, cy + r * 0.55f },
-                   (Vector2){ cx - r * 0.15f, cy + r * 0.75f }, 2, (Color){ 95, 60, 35, 255 });
-        DrawLineEx((Vector2){ cx + r * 0.3f, cy + r * 0.55f },
-                   (Vector2){ cx + r * 0.15f, cy + r * 0.75f }, 2, (Color){ 95, 60, 35, 255 });
-        // 炸彈掛鉤（下方小黑球）
-        DrawCircle((int)cx, (int)(cy + r * 1.35f), (int)(r * 0.22f),
-                   (Color){ 45, 45, 50, 255 });
-        break;
-    }
-    default: {               // 未知：中性軟糖
-        Color g = { 200, 180, 220, 255 };
-        DrawCircle((int)cx, (int)cy, (int)r, g);
-        draw_eyes(cx, cy, r, 0.32f, 0.2f);
-        break;
-    }
+    // 陣營輪廓：白底＋粗色環，先畫讓像素角色蓋住環身、只露出外圈
+    // （隱藏時不畫，維持潛行效果）
+    if (!u->hidden) {
+        Color tc = team_color(u->team);
+        DrawCircleLines((int)cx, (int)cy, (int)(r + 3.5f), (Color){ 255, 255, 255, 230 });
+        DrawCircleLines((int)cx, (int)cy, (int)(r + 2.5f), tc);
+        DrawCircleLines((int)cx, (int)cy, (int)(r + 1.5f), tc);
     }
 
-    // 陣營輪廓：白底＋粗色環緊貼身體，混戰時一眼分敵我
-    Color tc = team_color(u->team);
-    DrawCircleLines((int)cx, (int)cy, (int)(r + 3.5f), (Color){ 255, 255, 255, 230 });
-    DrawCircleLines((int)cx, (int)cy, (int)(r + 2.5f), tc);
-    DrawCircleLines((int)cx, (int)cy, (int)(r + 1.5f), tc);
+    // 像素風造型：與卡牌圖示共用同一張 16x16 像素圖（含建築）
+    unsigned char pa = (unsigned char)(255.0f * ga);
+    draw_card_map(u->card, cx, cy, r, pa);
 
-    // 血條
-    float ratio = u->hp / u->maxHp;
-    int bw = (int)(r * 2), bh = 3;
-    int bx = (int)cx - r, by = (int)(cy - r) - bh - 3;
-    DrawRectangle(bx, by, bw, bh, (Color){ 40, 30, 25, 200 });
-    DrawRectangleLines(bx - 1, by - 1, bw + 2, bh + 2, tc);
-    DrawRectangle(bx, by, (int)(bw * ratio), bh,
-        ratio > 0.5f ? (Color){ 110, 220, 110, 255 }
-      : ratio > 0.25f ? (Color){ 255, 180, 60, 255 }
-                      : (Color){ 240, 80, 80, 255 });
+    // 血條（隱藏時不顯示，維持潛行效果）
+    if (!u->hidden) {
+        Color tc = team_color(u->team);
+        float ratio = u->hp / u->maxHp;
+        int bw = (int)(r * 2), bh = 3;
+        int bx = (int)cx - r, by = (int)(cy - r) - bh - 3;
+        DrawRectangle(bx, by, bw, bh, (Color){ 40, 30, 25, 200 });
+        DrawRectangleLines(bx - 1, by - 1, bw + 2, bh + 2, tc);
+        Color hpFill;
+        if (u->team == TEAM_ENEMY) {
+            // 敵方：紅色血條（亮紅→暗紅，依剩餘血量）
+            hpFill = ratio > 0.5f  ? (Color){ 255, 80, 80, 255 }
+                  : ratio > 0.25f ? (Color){ 220, 50, 50, 255 }
+                                  : (Color){ 170, 30, 30, 255 };
+        } else {
+            // 我方：綠→黃→紅
+            hpFill = ratio > 0.5f  ? (Color){ 110, 220, 110, 255 }
+                  : ratio > 0.25f ? (Color){ 255, 180, 60, 255 }
+                                  : (Color){ 240, 80, 80, 255 };
+        }
+        DrawRectangle(bx, by, (int)(bw * ratio), bh, hpFill);
+    }
 }
 
 // ============================================================
@@ -772,276 +604,484 @@ static void draw_crown_icon(float x, float y, float s, Color c, Color cd)
     DrawCircle((int)(x + s * 0.5f), (int)(y + s * 0.75f), (int)(s * 0.12f), cd);
 }
 
-// 卡牌圖示（迷你糖果造型，s ≈ 半徑）
-void render_draw_card_icon(CardType c, float cx, float cy, float s)
+// ============================================================
+// 像素圖馬賽克渲染器：16x16 網格＋共用調色盤
+// 每個字元對應一種顏色，'.' 與 '\0' 視為透明
+// ============================================================
+typedef struct { char ch; Color col; } PxKey;
+
+static const Color PIX_OUTLINE = { 24, 20, 28, 255 };
+
+// 共用調色盤：K=黑描邊、W/w/G/g=白灰階、A=銀色刀刃、Y=黃、O=橙、
+// F=焰黃、R/r=紅、P/p=粉、B/b=棕、N/n=綠、T/t=青、C/c=藍、
+// S/s=膚色、M/m=鋼藍、V/v=紫、E/e=骨白、D=深-navy
+static const PxKey PIX_BASE[] = {
+    { 'K', PIX_OUTLINE },
+    { 'W', { 246, 246, 240, 255 } },
+    { 'w', { 200, 206, 216, 255 } },
+    { 'G', { 150, 156, 168, 255 } },
+    { 'g', {  98, 104, 116, 255 } },
+    { 'A', { 206, 211, 221, 255 } },
+    { 'Y', { 255, 214,  80, 255 } },
+    { 'O', { 255, 140,  50, 255 } },
+    { 'F', { 255, 198,  72, 255 } },
+    { 'R', { 222,  72,  60, 255 } },
+    { 'r', { 150,  42,  40, 255 } },
+    { 'P', { 255, 140, 165, 255 } },
+    { 'p', { 200,  75, 105, 255 } },
+    { 'B', { 148,  96,  52, 255 } },
+    { 'b', {  92,  58,  30, 255 } },
+    { 'N', { 110, 196,  76, 255 } },
+    { 'n', {  62, 142,  46, 255 } },
+    { 'T', {  92, 202, 192, 255 } },
+    { 't', {  46, 142, 132, 255 } },
+    { 'C', { 130, 224, 255, 255 } },
+    { 'c', {  60, 160, 220, 255 } },
+    { 'S', { 234, 180, 122, 255 } },
+    { 's', { 176, 122,  72, 255 } },
+    { 'M', {  72,  92, 142, 255 } },
+    { 'm', {  42,  56,  96, 255 } },
+    { 'V', {  96,  74, 146, 255 } },
+    { 'v', {  62,  46, 100, 255 } },
+    { 'E', { 240, 235, 220, 255 } },
+    { 'e', { 168, 158, 138, 255 } },
+    { 'D', {  56,  62,  76, 255 } },
+};
+
+// 以 16x16 像素圖在 (cx,cy) 畫出圖示，s 為半徑；alpha 為整體不透明度
+static void draw_pixel_map(const char *const *map, float cx, float cy, float s,
+                           unsigned char alpha)
+{
+    float cell = (2.0f * s) / 16.0f;
+    float x0 = cx - s, y0 = cy - s;
+    for (int row = 0; row < 16; row++) {
+        const char *line = map[row];
+        for (int col = 0; col < 16; col++) {
+            char ch = line[col];
+            if (ch == '.' || ch == '\0') continue;
+            Color col4 = PIX_OUTLINE;
+            bool found = false;
+            for (int i = 0; i < (int)(sizeof(PIX_BASE) / sizeof(PIX_BASE[0])); i++) {
+                if (PIX_BASE[i].ch == ch) { col4 = PIX_BASE[i].col; found = true; break; }
+            }
+            if (!found) continue;
+            col4.a = (unsigned char)((int)col4.a * alpha / 255);
+            DrawRectangle((int)(x0 + col * cell), (int)(y0 + row * cell),
+                          (int)(cell + 0.6f), (int)(cell + 0.6f), col4);
+        }
+    }
+}
+
+// 卡牌像素圖繪製（卡牌圖示與場上單位共用）；alpha 為整體不透明度
+static void draw_card_map(CardType c, float cx, float cy, float s, unsigned char alpha)
 {
     switch (c) {
-    case CARD_SKELETONS:
-        draw_gummy_body(cx, cy, s, (Color){ 245, 240, 230, 255 }, (Color){ 180, 170, 160, 255 });
-        draw_eyes(cx, cy, s, 0.35f, 0.25f);
-        break;
-    case CARD_KNIGHT:
-        draw_gummy_body(cx, cy, s, (Color){ 138, 90, 51, 255 }, (Color){ 90, 55, 30, 255 });
-        DrawRectangle((int)(cx - s * 0.8f), (int)(cy - s * 0.9f),
-                      (int)(s * 1.6f), (int)(s * 0.5f), (Color){ 170, 175, 185, 255 });
-        draw_eyes(cx, cy, s, 0.35f, 0.15f);
-        break;
-    case CARD_ARCHERS:
-        draw_gummy_body(cx, cy, s, (Color){ 125, 216, 125, 255 }, (Color){ 70, 160, 80, 255 });
-        DrawCircleLines((int)cx, (int)(cy - s * 0.2f), (int)(s * 0.9f),
-                        (Color){ 50, 130, 60, 255 });
-        draw_eyes(cx, cy, s, 0.32f, 0.2f);
-        break;
-    case CARD_GOBLINS:
-        DrawTriangle((Vector2){ cx - s * 0.7f, cy - s * 0.4f },
-                     (Vector2){ cx - s * 1.3f, cy - s * 1.1f },
-                     (Vector2){ cx - s * 0.3f, cy - s * 0.9f },
-                     (Color){ 108, 194, 74, 255 });
-        DrawTriangle((Vector2){ cx + s * 0.7f, cy - s * 0.4f },
-                     (Vector2){ cx + s * 1.3f, cy - s * 1.1f },
-                     (Vector2){ cx + s * 0.3f, cy - s * 0.9f },
-                     (Color){ 108, 194, 74, 255 });
-        draw_gummy_body(cx, cy, s, (Color){ 108, 194, 74, 255 }, (Color){ 60, 140, 45, 255 });
-        draw_eyes(cx, cy, s, 0.32f, 0.2f);
-        break;
-    case CARD_CANNON:
-        // 加農砲：木底座＋鐵炮管
-        DrawRectangle((int)(cx - s), (int)(cy + s * 0.1f),
-                      (int)(s * 2), (int)(s * 0.8f), (Color){ 120, 80, 45, 255 });
-        DrawRectangleLines((int)(cx - s), (int)(cy + s * 0.1f),
-                           (int)(s * 2), (int)(s * 0.8f), (Color){ 80, 50, 25, 255 });
-        DrawRectangle((int)(cx - s * 0.3f), (int)(cy - s * 1.1f),
-                      (int)(s * 0.6f), (int)(s * 1.3f), (Color){ 110, 115, 125, 255 });
-        DrawCircle((int)cx, (int)(cy - s * 1.1f), (int)(s * 0.35f),
-                   (Color){ 60, 65, 75, 255 });
-        break;
-    case CARD_GIANT:
-        draw_gummy_body(cx, cy, s, (Color){ 217, 139, 58, 255 }, (Color){ 150, 90, 35, 255 });
-        DrawRectangle((int)(cx - s), (int)(cy + s * 0.4f),
-                      (int)(s * 2), (int)(s * 0.3f), (Color){ 90, 55, 30, 255 });
-        draw_eyes(cx, cy, s, 0.3f, 0.25f);
-        break;
-    case CARD_FIREBALL:
-        // 火球：橙紅球＋火焰尾
-        DrawCircle((int)cx, (int)cy, (int)s, (Color){ 255, 120, 40, 255 });
-        DrawCircle((int)cx, (int)cy, (int)(s * 0.6f), (Color){ 255, 200, 80, 255 });
-        DrawTriangle((Vector2){ cx - s * 0.5f, cy - s * 0.8f },
-                     (Vector2){ cx + s * 0.5f, cy - s * 0.8f },
-                     (Vector2){ cx, cy - s * 1.8f }, (Color){ 255, 90, 40, 220 });
-        break;
-    case CARD_ARROWS:
-        // 箭雨：三支斜箭
-        for (int i = -1; i <= 1; i++) {
-            float ax = cx + i * s * 0.7f;
-            DrawRectangle((int)ax, (int)(cy - s), 2, (int)(s * 1.6f),
-                          (Color){ 140, 90, 40, 255 });
-            DrawTriangle((Vector2){ ax - 3, cy + s * 0.6f },
-                         (Vector2){ ax + 5, cy + s * 0.6f },
-                         (Vector2){ ax + 1, cy + s * 1.2f },
-                         (Color){ 200, 205, 215, 255 });
-        }
-        break;
-    case CARD_TESLA:
-        // 電塔：線圈塔＋頂部電球
-        DrawRectangle((int)(cx - s), (int)(cy + s * 0.2f),
-                      (int)(s * 2), (int)(s * 0.7f), (Color){ 90, 95, 110, 255 });
-        DrawRectangle((int)(cx - s * 0.2f), (int)(cy - s * 1.0f),
-                      (int)(s * 0.4f), (int)(s * 1.2f), (Color){ 130, 135, 150, 255 });
-        DrawCircleLines((int)cx, (int)(cy - s * 0.35f), (int)(s * 0.5f),
-                        (Color){ 200, 140, 60, 255 });
-        DrawCircle((int)cx, (int)(cy - s * 1.2f), (int)(s * 0.4f),
-                   (Color){ 120, 220, 255, 255 });
-        DrawCircleLines((int)cx, (int)(cy - s * 1.2f), (int)(s * 0.4f),
-                        (Color){ 60, 160, 220, 255 });
-        break;
-    case CARD_BABY_DRAGON:  // 幼龍：青綠身＋尖翅＋小角＋肚皮
-        // 尖翅（兩側上揚）
-        DrawTriangle((Vector2){ cx - s * 0.6f, cy + s * 0.2f },
-                     (Vector2){ cx - s * 1.6f, cy - s * 0.9f },
-                     (Vector2){ cx - s * 0.5f, cy - s * 0.7f },
-                     (Color){ 235, 250, 245, 255 });
-        DrawTriangle((Vector2){ cx + s * 0.6f, cy + s * 0.2f },
-                     (Vector2){ cx + s * 1.6f, cy - s * 0.9f },
-                     (Vector2){ cx + s * 0.5f, cy - s * 0.7f },
-                     (Color){ 235, 250, 245, 255 });
-        draw_gummy_body(cx, cy, s, (Color){ 90, 200, 190, 255 }, (Color){ 40, 140, 130, 255 });
-        // 小角
-        DrawTriangle((Vector2){ cx - s * 0.45f, cy - s * 0.7f },
-                     (Vector2){ cx - s * 0.12f, cy - s * 0.85f },
-                     (Vector2){ cx - s * 0.45f, cy - s * 1.5f },
-                     (Color){ 240, 240, 230, 255 });
-        DrawTriangle((Vector2){ cx + s * 0.45f, cy - s * 0.7f },
-                     (Vector2){ cx + s * 0.12f, cy - s * 0.85f },
-                     (Vector2){ cx + s * 0.45f, cy - s * 1.5f },
-                     (Color){ 240, 240, 230, 255 });
-        // 肚皮
-        DrawEllipse((int)cx, (int)(cy + s * 0.45f), (int)(s * 0.5f), (int)(s * 0.35f),
-                    (Color){ 200, 240, 230, 255 });
-        draw_eyes(cx, cy - s * 0.1f, s, 0.32f, 0.2f);
-        break;
-    case CARD_VALKYRIE: // 女武神：草莓紅身＋頭盔＋雙斧
-        draw_gummy_body(cx, cy, s, (Color){ 255, 140, 160, 255 }, (Color){ 210, 80, 110, 255 });
-        // 頭盔弧
-        DrawCircleLines((int)cx, (int)(cy - s * 0.3f), (int)(s * 0.85f),
-                        (Color){ 190, 195, 205, 255 });
-        // 頭盔紅羽
-        DrawLineEx((Vector2){ cx, cy - s * 1.1f },
-                   (Vector2){ cx, cy - s * 1.6f }, 3, (Color){ 230, 80, 80, 255 });
-        draw_eyes(cx, cy, s, 0.32f, 0.2f);
-        // 雙斧（兩側：木柄＋銀刃）
-        DrawRectangle((int)(cx - s * 1.3f), (int)(cy - s * 0.1f), 3, (int)(s * 0.9f),
-                      (Color){ 150, 100, 60, 255 });
-        DrawRectangle((int)(cx + s * 1.3f - 3), (int)(cy - s * 0.1f), 3, (int)(s * 0.9f),
-                      (Color){ 150, 100, 60, 255 });
-        DrawCircle((int)(cx - s * 1.3f), (int)(cy - s * 0.2f), (int)(s * 0.3f),
-                   (Color){ 200, 205, 215, 255 });
-        DrawCircle((int)(cx + s * 1.3f), (int)(cy - s * 0.2f), (int)(s * 0.3f),
-                   (Color){ 200, 205, 215, 255 });
-        break;
-    case CARD_ROCKET:       // 火箭：白糖方塊＋鼻錐＋尾翼＋火焰
-        // 尾翼（左右）
-        DrawTriangle((Vector2){ cx - s * 0.55f, cy + s * 0.1f },
-                     (Vector2){ cx - s * 1.05f, cy + s * 0.75f },
-                     (Vector2){ cx - s * 0.55f, cy + s * 0.6f },
-                     (Color){ 255, 120, 140, 255 });
-        DrawTriangle((Vector2){ cx + s * 0.55f, cy + s * 0.1f },
-                     (Vector2){ cx + s * 1.05f, cy + s * 0.75f },
-                     (Vector2){ cx + s * 0.55f, cy + s * 0.6f },
-                     (Color){ 255, 120, 140, 255 });
-        DrawRectangle((int)(cx - s * 0.55f), (int)(cy - s * 0.9f),
-                      (int)(s * 1.1f), (int)(s * 1.5f), (Color){ 250, 248, 240, 255 });
-        DrawRectangleLines((int)(cx - s * 0.55f), (int)(cy - s * 0.9f),
-                           (int)(s * 1.1f), (int)(s * 1.5f), (Color){ 200, 195, 185, 255 });
-        // 鼻錐
-        DrawTriangle((Vector2){ cx - s * 0.55f, cy - s * 0.9f },
-                     (Vector2){ cx + s * 0.55f, cy - s * 0.9f },
-                     (Vector2){ cx, cy - s * 1.6f }, (Color){ 255, 120, 140, 255 });
-        // 火焰
-        DrawTriangle((Vector2){ cx - s * 0.35f, cy + s * 0.6f },
-                     (Vector2){ cx + s * 0.35f, cy + s * 0.6f },
-                     (Vector2){ cx, cy + s * 1.3f }, (Color){ 255, 170, 60, 230 });
-        break;
-    case CARD_ZAP: {          // M5a 電擊糖：深底圓＋黃色閃電（深描邊＋火花）
-        // 深紫圓底讓閃電跳出來
-        DrawCircle((int)cx, (int)cy, (int)(s * 1.25f), (Color){ 90, 70, 140, 255 });
-        DrawCircleLines((int)cx, (int)cy, (int)(s * 1.25f), (Color){ 60, 45, 100, 255 });
-        Color zap  = { 255, 225, 70, 255 };
-        Color edge = { 150, 110, 20, 255 };
-        // 深描邊（放大版三角在後）
-        DrawTriangle((Vector2){ cx - s * 0.35f, cy - s * 1.25f },
-                     (Vector2){ cx + s * 0.68f, cy - s * 1.25f },
-                     (Vector2){ cx + s * 0.08f, cy - s * 0.05f }, edge);
-        DrawTriangle((Vector2){ cx - s * 0.68f, cy + s * 0.05f },
-                     (Vector2){ cx + s * 0.35f, cy + s * 0.05f },
-                     (Vector2){ cx - s * 0.08f, cy + s * 1.25f }, edge);
-        // 閃電本體
-        DrawTriangle((Vector2){ cx - s * 0.25f, cy - s * 1.15f },
-                     (Vector2){ cx + s * 0.55f, cy - s * 1.15f },
-                     (Vector2){ cx,             cy - s * 0.1f }, zap);
-        DrawTriangle((Vector2){ cx - s * 0.55f, cy + s * 0.1f },
-                     (Vector2){ cx + s * 0.25f, cy + s * 0.1f },
-                     (Vector2){ cx,             cy + s * 1.15f }, zap);
-        // 火花
-        DrawLineEx((Vector2){ cx - s * 1.0f, cy - s * 0.7f },
-                   (Vector2){ cx - s * 0.7f, cy - s * 0.5f }, 2, zap);
-        DrawLineEx((Vector2){ cx + s * 1.0f, cy + s * 0.7f },
-                   (Vector2){ cx + s * 0.7f, cy + s * 0.5f }, 2, zap);
+    case CARD_SKELETONS: {  // 骷髏： Skull + 交叉骨
+        static const char *map[] = {
+            "................",
+            "....KKKKKKKK....",
+            "...KEEEEEEEEK...",
+            "...KEEEEEEEEK...",
+            "...KEKKEEKKEK...",
+            "...KEKKEEKKEK...",
+            "...KEEEKKEEEK...",
+            "....KEKEEKEK....",
+            "EE............EE",
+            "..EE........EE..",
+            "....EE....EE....",
+            "......EEEE......",
+            "......EEEE......",
+            "....EE....EE....",
+            "..EE........EE..",
+            "EE............EE",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
         break;
     }
-    case CARD_HOG_RIDER:     // 飛斧騎士：古銅身＋頭巾＋斧頭
-        draw_gummy_body(cx, cy, s, (Color){ 220, 150, 90, 255 }, (Color){ 160, 100, 50, 255 });
-        // 頭巾（深紅）
-        DrawRectangle((int)(cx - s * 0.9f), (int)(cy - s * 1.0f),
-                      (int)(s * 1.8f), (int)(s * 0.4f), (Color){ 180, 50, 50, 255 });
-        draw_eyes(cx, cy, s, 0.3f, 0.2f);
-        // 斧頭（右側：木柄＋斧刃）
-        DrawRectangle((int)(cx + s * 0.9f), (int)(cy - s * 0.6f), 3, (int)(s * 1.4f),
-                      (Color){ 130, 85, 45, 255 });
-        DrawTriangle((Vector2){ cx + s * 0.9f, cy - s * 0.6f },
-                     (Vector2){ cx + s * 1.7f, cy - s * 0.9f },
-                     (Vector2){ cx + s * 1.7f, cy - s * 0.1f },
-                     (Color){ 190, 195, 205, 255 });
+    case CARD_KNIGHT: {     // 騎士：灰盔＋黃面罩邊＋橙圍巾
+        static const char *map[] = {
+            "................",
+            ".....KKKKKK.....",
+            "....KGGGGGGK....",
+            "...KGwwwwwwGK...",
+            "...KGGGGGGGGK...",
+            "...KGYKKKKYGK...",
+            "...KGYKKKKYGK...",
+            "...KGGGGGGGGK...",
+            "....KOOOOOOK....",
+            "....KOOOOOOK....",
+            "...KGGGGGGGGK...",
+            "..KGgGGGGGGgGK..",
+            "..KGgGGGGGGgGK..",
+            "..KGGGGGGGGGGK..",
+            "..KKKKKKKKKKKK..",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
         break;
-    case CARD_MINI_PEKKA:    // 迷你皮卡：深藍鐵甲＋單眼＋大劍
-        draw_gummy_body(cx, cy, s, (Color){ 70, 90, 140, 255 }, (Color){ 40, 55, 95, 255 });
-        // 單眼（黃色獨眼）
-        DrawCircle((int)cx, (int)(cy - s * 0.15f), (int)(s * 0.28f),
-                   (Color){ 255, 220, 80, 255 });
-        DrawCircle((int)cx, (int)(cy - s * 0.15f), (int)(s * 0.12f),
-                   (Color){ 60, 40, 20, 255 });
-        // 大劍（右側：銀刃＋金柄）
-        DrawRectangle((int)(cx + s * 0.9f), (int)(cy - s * 1.0f),
-                      (int)(s * 0.35f), (int)(s * 1.5f), (Color){ 200, 205, 215, 255 });
-        DrawRectangle((int)(cx + s * 0.85f), (int)(cy + s * 0.4f),
-                      (int)(s * 0.5f), (int)(s * 0.25f), (Color){ 220, 180, 60, 255 });
+    }
+    case CARD_ARCHERS: {    // 弓箭手：綠兜帽＋弓
+        static const char *map[] = {
+            "................",
+            ".....KKKK...B...",
+            "....KNNNNK..B...",
+            "...KNnnnnNK.B...",
+            "...KNKSSKNKB....",
+            "...KNKSKKNB.....",
+            "...KNSSSSNB.....",
+            "....KNNNNK.B....",
+            "...KNNNNNNKB....",
+            "..KNNNNNNNNB....",
+            "..KNNKKKKNNB....",
+            "..KNNK..KNNB....",
+            "..KNNK..KNNB....",
+            "..KKKK..KKKB....",
+            "................",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
         break;
-    case CARD_MUSKETEER: // 火槍手：乳白身＋氈帽＋羽毛＋槍管
-        draw_gummy_body(cx, cy, s, (Color){ 250, 240, 220, 255 }, (Color){ 200, 190, 165, 255 });
-        // 氈帽
-        DrawRectangle((int)(cx - s * 0.9f), (int)(cy - s * 0.95f),
-                      (int)(s * 1.8f), (int)(s * 0.3f), (Color){ 70, 80, 140, 255 });
-        DrawRectangle((int)(cx - s * 0.5f), (int)(cy - s * 1.45f),
-                      (int)(s), (int)(s * 0.55f), (Color){ 70, 80, 140, 255 });
-        // 帽上羽毛
-        DrawLineEx((Vector2){ cx + s * 0.45f, cy - s * 1.35f },
-                   (Vector2){ cx + s * 0.85f, cy - s * 1.75f }, 2,
-                   (Color){ 230, 90, 120, 255 });
-        draw_eyes(cx, cy, s, 0.3f, 0.2f);
-        // 槍管（斜向右下）
-        DrawLineEx((Vector2){ cx + s * 0.2f, cy + s * 0.15f },
-                   (Vector2){ cx + s * 1.35f, cy + s * 0.75f }, 4,
-                   (Color){ 90, 70, 50, 255 });
-        DrawCircle((int)(cx + s * 1.35f), (int)(cy + s * 0.75f), (int)(s * 0.12f),
-                   (Color){ 60, 45, 30, 255 });
+    }
+    case CARD_GOBLINS: {    // 哥布林：綠臉＋尖耳＋怒眼
+        static const char *map[] = {
+            "................",
+            ".K............K.",
+            ".KN..........NK.",
+            "..KNN......NNK..",
+            "...KNNNNNNNNK...",
+            "...KNnNNNNnNK...",
+            "...KNKNNNNKNK...",
+            "...KNKNNNNKNK...",
+            "...KNNKKKKNNK...",
+            "...KNnKKKKnNK...",
+            "....KNNNNNNK....",
+            "....KNKKKNK.....",
+            ".....KKKKK......",
+            "................",
+            "................",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
         break;
-    case CARD_BALLOON:        // 氣球：深紅球＋吊籃＋火焰
-        // 球體（立體軟糖質感）
-        draw_gummy_body(cx, cy - s * 0.15f, s * 0.85f, (Color){ 220, 60, 60, 255 }, (Color){ 150, 30, 30, 255 });
-        // 吊籃
-        DrawRectangle((int)(cx - s * 0.45f), (int)(cy + s * 0.75f),
-                      (int)(s * 0.9f), (int)(s * 0.45f), (Color){ 130, 85, 45, 255 });
-        DrawRectangleLines((int)(cx - s * 0.45f), (int)(cy + s * 0.75f),
-                           (int)(s * 0.9f), (int)(s * 0.45f), (Color){ 85, 55, 25, 255 });
-        // 吊繩
-        DrawLineEx((Vector2){ cx - s * 0.4f, cy + s * 0.55f },
-                   (Vector2){ cx - s * 0.3f, cy + s * 0.75f }, 2,
-                   (Color){ 90, 60, 30, 255 });
-        DrawLineEx((Vector2){ cx + s * 0.4f, cy + s * 0.55f },
-                   (Vector2){ cx + s * 0.3f, cy + s * 0.75f }, 2,
-                   (Color){ 90, 60, 30, 255 });
-        // 火焰（球頂）
-        DrawTriangle((Vector2){ cx - s * 0.2f, cy - s * 0.95f },
-                     (Vector2){ cx + s * 0.2f, cy - s * 0.95f },
-                     (Vector2){ cx, cy - s * 1.5f }, (Color){ 255, 170, 60, 230 });
+    }
+    case CARD_CANNON: {     // 加農砲：鐵炮管＋木底座＋輪
+        static const char *map[] = {
+            "................",
+            "................",
+            ".......KKKK.....",
+            "......KggggK....",
+            "......KgGGgK....",
+            "......KgGGgK....",
+            ".....KKggggKK...",
+            "....KbbbbbbbbK..",
+            "...KBbBBBBBbBK..",
+            "...KBbBBBBBbBK..",
+            "...KbbbbbbbbkK..",
+            "...KKK....KKK...",
+            "..KGGK....KGGK..",
+            "..KGgK....KGgK..",
+            "..KGGK....KGGK..",
+            "...KK......KK...",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
         break;
-    case CARD_GOBLIN_BARREL:  // 哥布林滾桶：木桶＋箍環＋桶上哥布林頭
-        // 木桶
-        DrawRectangle((int)(cx - s * 0.85f), (int)(cy - s * 0.7f),
-                      (int)(s * 1.7f), (int)(s * 1.5f), (Color){ 150, 100, 55, 255 });
-        DrawRectangleLines((int)(cx - s * 0.85f), (int)(cy - s * 0.7f),
-                           (int)(s * 1.7f), (int)(s * 1.5f), (Color){ 95, 60, 30, 255 });
-        // 箍環（兩道）
-        DrawRectangle((int)(cx - s * 0.85f), (int)(cy - s * 0.35f),
-                      (int)(s * 1.7f), (int)(s * 0.2f), (Color){ 110, 115, 125, 255 });
-        DrawRectangle((int)(cx - s * 0.85f), (int)(cy + s * 0.3f),
-                      (int)(s * 1.7f), (int)(s * 0.2f), (Color){ 110, 115, 125, 255 });
-        // 桶上哥布林頭（綠色小頭＋尖耳）
-        DrawCircle((int)cx, (int)(cy - s * 1.05f), (int)(s * 0.4f),
-                   (Color){ 108, 194, 74, 255 });
-        DrawTriangle((Vector2){ cx - s * 0.3f, cy - s * 1.2f },
-                     (Vector2){ cx - s * 0.55f, cy - s * 1.5f },
-                     (Vector2){ cx - s * 0.15f, cy - s * 1.35f },
-                     (Color){ 108, 194, 74, 255 });
-        DrawTriangle((Vector2){ cx + s * 0.3f, cy - s * 1.2f },
-                     (Vector2){ cx + s * 0.55f, cy - s * 1.5f },
-                     (Vector2){ cx + s * 0.15f, cy - s * 1.35f },
-                     (Color){ 108, 194, 74, 255 });
-        draw_eyes(cx, cy - s * 1.05f, s * 0.4f, 0.3f, 0.2f);
+    }
+    case CARD_GIANT: {      // 巨人：光頭＋大鬍子＋怒眼
+        static const char *map[] = {
+            "................",
+            ".....KKKKKK.....",
+            "....KSSSSSSK....",
+            "...KSSSSSSSSK...",
+            "...KSKSSSSKSK...",
+            "...KSSSSSSSSK...",
+            "...KSSbbbbSSK...",
+            "...KSbbbbbbSK...",
+            "...KSbbbbbbSK...",
+            "....KbbbbbbK....",
+            "...KSSSSSSSSK...",
+            "..KSsSSSSSSsSK..",
+            "..KSsSSSSSSsSK..",
+            "..KSSSSSSSSSSK..",
+            "..KKKKKKKKKKKK..",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
         break;
+    }
+    case CARD_FIREBALL: {   // 火球：橙紅球＋火焰
+        static const char *map[] = {
+            "................",
+            ".......FF.......",
+            "......FFFF......",
+            ".....FFOOFF.....",
+            "....FOOOOOOF....",
+            "...FOOORROOOF...",
+            "...FOORRRROOF...",
+            "...FOORRRROOF...",
+            "...FOOORROOOF...",
+            "....FOOOOOOF....",
+            ".....FOOOOF.....",
+            "......FOOF......",
+            ".......FF.......",
+            "................",
+            "................",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
+        break;
+    }
+    case CARD_ARROWS: {     // 箭雨：三支斜箭
+        static const char *map[] = {
+            "................",
+            ".A..........A...",
+            ".AA........AA...",
+            "..AA......AA....",
+            "...AA....AA.....",
+            "....AA..AA......",
+            ".....AAAA.......",
+            "......AA........",
+            ".....B..B.......",
+            ".....B..B.......",
+            ".....B..B.......",
+            ".....B..B.......",
+            ".....B..B.......",
+            "................",
+            "................",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
+        break;
+    }
+    case CARD_TESLA: {      // 電塔：線圈塔＋頂部電球
+        static const char *map[] = {
+            "................",
+            ".......CC.......",
+            "......CCCC......",
+            "......CCCC......",
+            ".......CC.......",
+            "......KYYK......",
+            ".....KYCCYK.....",
+            "......KYYK......",
+            ".......KK.......",
+            "......KGGK......",
+            "......KGGK......",
+            ".....KGggGK.....",
+            ".....KGGGGK.....",
+            "....KGGGGGGK....",
+            "....KKKKKKKK....",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
+        break;
+    }
+    case CARD_BABY_DRAGON: { // 幼龍：青綠身＋翅＋小角
+        static const char *map[] = {
+            "................",
+            ".K............K.",
+            ".KK..........KK.",
+            "..KTT......TTK..",
+            "..KTTT....TTTK..",
+            "...KTTTTTTTTK...",
+            "...KTKTTTTKTK...",
+            "...KTTTTTTTTK...",
+            "...KTTKKKKTTK...",
+            "....KTTTTTTK....",
+            "....KTTTTTTK....",
+            ".....KTTTTK.....",
+            "......KKKK......",
+            "................",
+            "................",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
+        break;
+    }
+    case CARD_VALKYRIE: {   // 女武神：紅羽盔＋雙斧
+        static const char *map[] = {
+            ".......RR.......",
+            ".......RR.......",
+            ".....KKRRKK.....",
+            "....KGwRRwGK....",
+            "...KGwwwwwwGK...",
+            "...KGGGGGGGGK...",
+            "...KGYKKKKYGK...",
+            "...KGGGGGGGGK...",
+            "....KPPPPPPK....",
+            "...KPPPPPPPPK...",
+            "..KPPPPPPPPPPK..",
+            "..KPPKKKKPPPK...",
+            "..KPPK..KPPPK...",
+            "..KKKK..KKKKK...",
+            "................",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
+        break;
+    }
+    case CARD_ROCKET: {     // 火箭：白糖身＋紅鼻錐＋尾翼＋火焰
+        static const char *map[] = {
+            ".......RR.......",
+            "......KRRK......",
+            "......KWWK......",
+            "......KWWK......",
+            "......KWWK......",
+            ".....KKWWKK.....",
+            "....KRRWWRRK....",
+            "...KRRRWWRRRK...",
+            "...KRRWWWWRRK...",
+            "...KWWWWWWWWK...",
+            "....KWWWWWWK....",
+            "....KWWWWWWK....",
+            ".....KFFFFK.....",
+            "......KFFK......",
+            ".......FF.......",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
+        break;
+    }
+    case CARD_ZAP: {        // 電擊：紫底＋黃閃電
+        static const char *map[] = {
+            "................",
+            ".....vvvvvv.....",
+            "....vVVVVVVv....",
+            "...vVVYYYYVVv...",
+            "...vVYYYYYYVv...",
+            "...vVYYKKYYVv...",
+            "...vVYKKYYYVv...",
+            "...vVKKYYYYVv...",
+            "...vVYYYYKKVv...",
+            "...vVYYYYYYVv...",
+            "...vVVYYYYVVv...",
+            "....vVVVVVVv....",
+            ".....vvvvvv.....",
+            "................",
+            "................",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
+        break;
+    }
+    case CARD_HOG_RIDER: {  // 飛斧騎士：豬＋騎士＋斧
+        static const char *map[] = {
+            "..........KK....",
+            ".........KAAK...",
+            ".........KAAK...",
+            "....KKKKKAAK....",
+            "...KSSSSSK......",
+            "...KSKSKSK......",
+            "...KSSSSSK......",
+            "....KOOOK.......",
+            "..KKBBBBBKK.....",
+            ".KBBBBBBBBBK....",
+            ".KBbBBBBBbBK....",
+            ".KBBBBBBBBBK....",
+            "..KK.KK.KK.K....",
+            ".....KK.KK......",
+            "................",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
+        break;
+    }
+    case CARD_MINI_PEKKA: { // 迷你皮卡：深藍甲＋獨眼＋大劍
+        static const char *map[] = {
+            "............KA..",
+            "...........KAAK.",
+            "...........KAAK.",
+            ".....KKKKK.KAAK.",
+            "....KMMMMKK.AAK.",
+            "....KMmmMMK.AAK.",
+            "....KMYmYMK.AAK.",
+            "....KMmmMMK.AAK.",
+            "....KMMMMMK.AAK.",
+            "...KMMMMMMMKAK..",
+            "...KMKKKKKMK....",
+            "...KMK...KMK....",
+            "...KKK...KKK....",
+            "................",
+            "................",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
+        break;
+    }
+    case CARD_MUSKETEER: {  // 火槍手：氈帽＋羽毛＋長槍
+        static const char *map[] = {
+            ".......RP.......",
+            "......KMMMK.....",
+            ".....KMMMMMK....",
+            ".....KMMMPMK....",
+            "....KKKKKKKK....",
+            "....KSSSSSSK....",
+            "....KSKSSKSK....",
+            "....KSSSSSSK....",
+            ".....KSSSSK.....",
+            "....KWWWWWWK....",
+            "...KWWWWWWWWK...",
+            "...KWWKKKKWWK...",
+            "...KWWK..KWWK...",
+            "...KKKK..KKKK...",
+            "................",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
+        break;
+    }
+    case CARD_BALLOON: {    // 氣球：紅球＋吊籃＋火焰
+        static const char *map[] = {
+            ".......FF.......",
+            "......KRRK......",
+            ".....KRRRRK.....",
+            "....KRRRRRRK....",
+            "...KRRRRRRRRK...",
+            "...KRRRRRRRRK...",
+            "...KRRRRRRRRK...",
+            "....KRRRRRRK....",
+            ".....KRRRRK.....",
+            "......KRRK......",
+            ".......KK.......",
+            "......KBbK......",
+            "......KBbK......",
+            "......KKKK......",
+            "................",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
+        break;
+    }
+    case CARD_GOBLIN_BARREL: { // 哥布林滾桶：木桶＋箍環＋桶上綠頭
+        static const char *map[] = {
+            "................",
+            ".K............K.",
+            ".KN..........NK.",
+            "..KNN......NNK..",
+            "...KNNNNNNNNK...",
+            "...KNKNNNNKNK...",
+            "...KNNKKKKNNK...",
+            "....KNNNNNNK....",
+            ".....KKKKKK.....",
+            "...KBBBBBBBK....",
+            "...KGGGGGGGK....",
+            "...KBbBBBbBK....",
+            "...KGGGGGGGK....",
+            "...KBBBBBBBK....",
+            "....KKKKKKK.....",
+            "................",
+        };
+        draw_pixel_map(map, cx, cy, s, alpha);
+        break;
+    }
     default:
         DrawCircle((int)cx, (int)cy, (int)s, (Color){ 200, 180, 220, 255 });
         break;
     }
+}
+
+// 卡牌圖示公開入口（完全不透光）
+void render_draw_card_icon(CardType c, float cx, float cy, float s)
+{
+    draw_card_map(c, cx, cy, s, 255);
 }
 
 // 卡牌底色（每張卡一個糖果色）
@@ -1231,6 +1271,16 @@ typedef struct {
 
 static Particle g_particles[MAX_PARTICLES];
 
+// 火箭飛行彈體：從發射點飛向目標，抵達後爆炸（呼叫 render_spawn_rocket）
+#define MAX_ROCKETS 8
+typedef struct {
+    float fromX, fromY, toX, toY;
+    float t, duration, radius;   // t: 0→1 飛行進度
+    bool  active;
+} RocketShot;
+
+static RocketShot g_rockets[MAX_ROCKETS];
+
 static Particle *particle_alloc(void)
 {
     for (int i = 0; i < MAX_PARTICLES; i++)
@@ -1249,6 +1299,7 @@ static Color fade(Color c, int a)
 void render_clear_particles(void)
 {
     for (int i = 0; i < MAX_PARTICLES; i++) g_particles[i].active = false;
+    for (int i = 0; i < MAX_ROCKETS; i++) g_rockets[i].active = false;
 }
 
 void render_update_particles(float dt)
@@ -1261,6 +1312,33 @@ void render_update_particles(float dt)
         p->x += p->vx * dt;
         p->y += p->vy * dt;
         if (p->kind == 0 || p->kind == 1) p->vy += 90 * dt;  // 點/星帶輕重力
+    }
+
+    // 火箭彈體：沿直線飛行、尾部灑糖粒尾煙；抵達目標 → 爆炸
+    for (int i = 0; i < MAX_ROCKETS; i++) {
+        RocketShot *r = &g_rockets[i];
+        if (!r->active) continue;
+        r->t += dt / r->duration;
+        if (r->t >= 1.0f) {
+            r->active = false;
+            render_spawn_rocket(r->toX, r->toY, r->radius);   // 抵達 → 爆炸特效
+            continue;
+        }
+        float x = r->fromX + (r->toX - r->fromX) * r->t;
+        float y = r->fromY + (r->toY - r->fromY) * r->t;
+        Particle *p = particle_alloc();   // 尾煙（橙/糖白小圓點）
+        if (p) {
+            p->x = x; p->y = y;
+            p->vx = (candy_hash(i, (int)(r->t * 97), 31) - 0.5f) * 36;
+            p->vy = 18 + candy_hash(i, 2, 37) * 34;
+            p->maxLife = p->life = 0.22f + candy_hash(i, 3, 41) * 0.16f;
+            p->size = 2 + candy_hash(i, 4, 43) * 2.5f;
+            p->color = (candy_hash(i, 5, 47) > 0.5f)
+                     ? (Color){ 255, 185, 85, 255 }    // 橘色火焰
+                     : (Color){ 255, 240, 230, 255 };  // 糖白煙
+            p->kind = 0;
+            p->active = true;
+        }
     }
 }
 
@@ -1393,6 +1471,34 @@ void render_spawn_zap(float x, float y, float radius)
     }
 }
 
+// 火箭發射：從 (fromX,fromY) 飛向 (toX,toY)，抵達後才爆炸。
+// 發射點通常是我方/敵方國王塔頂；飛行時間隨距離增加。
+void render_launch_rocket(float fromX, float fromY, float toX, float toY, float radius)
+{
+    for (int i = 0; i < MAX_ROCKETS; i++) {
+        if (g_rockets[i].active) continue;
+        RocketShot *r = &g_rockets[i];
+        r->fromX = fromX; r->fromY = fromY;
+        r->toX = toX;     r->toY = toY;
+        float dx = toX - fromX, dy = toY - fromY;
+        float dist = sqrtf(dx * dx + dy * dy);
+        r->duration = 0.35f + dist / 900.0f;   // 越遠飛越久
+        r->t = 0.0f;
+        r->radius = radius;
+        r->active = true;
+        break;
+    }
+    // 發射口煙環（粉紅擴散環）
+    Particle *p = particle_alloc();
+    if (p) {
+        p->x = fromX; p->y = fromY; p->vx = p->vy = 0;
+        p->maxLife = p->life = 0.3f;
+        p->size = 16; p->color = (Color){ 255, 200, 210, 255 };
+        p->kind = 3;
+        p->active = true;
+    }
+}
+
 // M5a 方糖火箭：白色糖粒爆炸＋粉紅環（與火球區隔）
 void render_spawn_rocket(float x, float y, float radius)
 {
@@ -1499,5 +1605,35 @@ void render_draw_particles(void)
                             4 + t * p->size, fade(p->color, alpha));
             break;
         }
+    }
+
+    // 火箭彈體（糖果火箭：粉身＋白條＋白鼻錐＋閃爍尾焰）
+    for (int i = 0; i < MAX_ROCKETS; i++) {
+        const RocketShot *r = &g_rockets[i];
+        if (!r->active) continue;
+        float x = r->fromX + (r->toX - r->fromX) * r->t;
+        float y = r->fromY + (r->toY - r->fromY) * r->t;
+        float dx = r->toX - r->fromX, dy = r->toY - r->fromY;
+        float len = sqrtf(dx * dx + dy * dy);
+        if (len < 1.0f) len = 1.0f;
+        dx /= len; dy /= len;
+        float ang = atan2f(dy, dx) * RAD2DEG;
+
+        // 機身（粉紅糖果）＋白色條紋
+        DrawRectanglePro((Rectangle){ x, y, 20, 9 }, (Vector2){ 10, 4.5f },
+                         ang, (Color){ 255, 110, 140, 255 });
+        DrawRectanglePro((Rectangle){ x, y, 20, 3 }, (Vector2){ 10, 1.5f },
+                         ang, (Color){ 255, 245, 240, 255 });
+        // 鼻錐（白色三角形，順飛行方向）
+        Vector2 nose = { x + dx * 15.0f, y + dy * 15.0f };
+        Vector2 b1   = { x + dx * 8.0f - dy * 5.0f, y + dy * 8.0f + dx * 5.0f };
+        Vector2 b2   = { x + dx * 8.0f + dy * 5.0f, y + dy * 8.0f - dx * 5.0f };
+        DrawTriangle(nose, b1, b2, (Color){ 255, 245, 240, 255 });
+        // 尾焰（閃爍：外橘內黃）
+        float fl = 4.0f + 2.5f * sinf(GetTime() * 45.0f + (float)i);
+        DrawCircle((int)(x - dx * 13.0f), (int)(y - dy * 13.0f),
+                   (int)fl, (Color){ 255, 185, 80, 230 });
+        DrawCircle((int)(x - dx * 11.0f), (int)(y - dy * 11.0f),
+                   (int)(fl * 0.6f), (Color){ 255, 240, 180, 255 });
     }
 }
