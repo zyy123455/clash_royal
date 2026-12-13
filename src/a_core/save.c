@@ -2,12 +2,9 @@
 // save.c — 存檔／統計／成就實作（M8 系統模組）
 //
 // 檔案格式（純文字、可讀、向後相容）：
-//   CANDYRV1
-//   deckValid
-//   deck[0..7]
-//   difficulty
-//   battles wins losses draws crownsEarned cardsPlayed kingKills overtimeWins
-//   ach[0..9]
+//   CANDYRV1：deckValid / deck[0..7] / difficulty / 統計 / ach[0..9]
+//   CANDYRV2：＋arenaTheme（difficulty 之後）
+//   CANDYRV3：＋lang（arenaTheme 之後）
 // ============================================================
 #include "save.h"
 #include <stdio.h>
@@ -18,7 +15,8 @@
 #include <windows.h>
 #endif
 
-#define SAVE_MAGIC "CANDYRV2"
+#define SAVE_MAGIC "CANDYRV3"
+#define SAVE_MAGIC_V2 "CANDYRV2"
 #define SAVE_MAGIC_V1 "CANDYRV1"
 
 // --- 成就定義表 ---
@@ -85,11 +83,15 @@ bool save_load(SaveData *d)
 
     char magic[16] = {0};
     if (fscanf(f, "%15s", magic) != 1 ||
-        (strcmp(magic, SAVE_MAGIC) != 0 && strcmp(magic, SAVE_MAGIC_V1) != 0)) {
+        (strcmp(magic, SAVE_MAGIC) != 0 &&
+         strcmp(magic, SAVE_MAGIC_V2) != 0 &&
+         strcmp(magic, SAVE_MAGIC_V1) != 0)) {
         fclose(f);
         return false;
     }
-    bool hasTheme = (strcmp(magic, SAVE_MAGIC) == 0);
+    bool hasTheme = (strcmp(magic, SAVE_MAGIC) == 0 ||
+                     strcmp(magic, SAVE_MAGIC_V2) == 0);
+    bool hasLang  = (strcmp(magic, SAVE_MAGIC) == 0);
 
     int dv;
     if (fscanf(f, "%d", &dv) != 1) { fclose(f); return false; }
@@ -112,6 +114,15 @@ bool save_load(SaveData *d)
         d->arenaTheme = theme;
     } else {
         d->arenaTheme = 0;
+    }
+
+    // CANDYRV3+：語系欄位；舊存檔預設英文
+    if (hasLang) {
+        int lang;
+        if (fscanf(f, "%d", &lang) != 1) { fclose(f); return false; }
+        d->lang = lang;
+    } else {
+        d->lang = 0;
     }
 
     if (fscanf(f, "%d %d %d %d %d %d %d %d",
@@ -160,6 +171,7 @@ bool save_write(const SaveData *d)
         fprintf(f, "%d\n", (int)d->deck[i]);
     fprintf(f, "%d\n", d->difficulty);
     fprintf(f, "%d\n", d->arenaTheme);
+    fprintf(f, "%d\n", d->lang);
     fprintf(f, "%d %d %d %d %d %d %d %d\n",
             d->battles, d->wins, d->losses, d->draws,
             d->crownsEarned, d->cardsPlayed, d->kingKills,

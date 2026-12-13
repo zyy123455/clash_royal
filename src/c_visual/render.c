@@ -7,6 +7,7 @@
 #include "arena.h"
 #include "cards.h"
 #include "units.h"
+#include "lang.h"
 #include <math.h>
 
 // 視窗尺寸（與 main.c 一致）
@@ -1157,15 +1158,16 @@ void render_draw_card(float x, float y, float w, float h,
     float iconR = w * 0.28f;
     render_draw_card_icon(c, x + w * 0.5f, y + h * 0.42f, iconR);
 
-    // 名稱（卡上方，深巧克力色；超寬自動縮小，M5b 長卡名）
+    // 名稱（卡上方，深巧克力色；超寬自動縮小，M5b 長卡名；在地化）
     if (def) {
-        int fs = 14;
-        int tw = MeasureText(def->name, fs);
+        const char *nm = lang_card_name((int)c);
+        int fs = lang_is_zh() ? 16 : 14;   // 中文卡名放大以提升可讀性
+        int tw = lang_measure_text(nm, fs);
         if (tw > (int)w + 8) {
-            fs = 11;
-            tw = MeasureText(def->name, fs);
+            fs = lang_is_zh() ? 13 : 11;
+            tw = lang_measure_text(nm, fs);
         }
-        DrawText(def->name, (int)(x + w * 0.5f - tw * 0.5f), (int)y - 18, fs,
+        lang_draw_text(nm, (int)(x + w * 0.5f - tw * 0.5f), (int)y - 18, fs,
                  (Color){ 80, 45, 25, 255 });
     }
 
@@ -1234,7 +1236,7 @@ void render_draw_crowns(int x, int y, int crowns, const char *label)
     Color goldDark = { 180, 120, 20, 255 };
 
     // 標籤
-    DrawText(label, x, y, 14, (Color){ 80, 45, 25, 255 });
+    lang_draw_text(label, x, y, 14, (Color){ 80, 45, 25, 255 });
 
     // 皇冠列（最多畫 3 顆，空位畫灰色）
     float cs = 16;  // 皇冠寬
