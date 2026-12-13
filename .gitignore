@@ -1,0 +1,18 @@
+# 編譯產物
+*.o
+*.obj
+game.exe
+test.exe
+
+# 配對包（由 game.exe + assets 重新打包，不進版控）
+CandyRoyale.zip
+
+# 工具產物（保留 .c 原始碼，忽略 .exe）
+tools/*.exe
+
+# 編輯器暫存
+.vscode/.c_cpp_properties.json.tmp
+
+# 系統暫存檔
+Thumbs.db
+Desktop.ini

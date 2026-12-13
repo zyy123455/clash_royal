@@ -1,0 +1,21 @@
+{
+    "configurations": [
+        {
+            "name": "Win32",
+            "includePath": [
+                "${workspaceFolder}/src",
+                "${workspaceFolder}/src/a_core",
+                "${workspaceFolder}/src/b_combat",
+                "${workspaceFolder}/src/c_visual",
+                "${workspaceFolder}/src/d_audio",
+                "${workspaceFolder}/lib/raylib/include"
+            ],
+            "defines": [],
+            "cStandard": "c99",
+            "intelliSenseMode": "windows-gcc-x64",
+            "compilerPath": "gcc",
+            "compilerArgs": []
+        }
+    ],
+    "version": 4
+}
