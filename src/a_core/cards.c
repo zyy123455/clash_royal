@@ -33,3 +33,31 @@ const CardDef *card_get(CardType type)
     if (type < 0 || type >= CARD_COUNT) return NULL;
     return &CARD_DEFS[type];
 }
+
+// --- 卡牌描述（選牌畫面資訊面板用）---
+static const char *CARD_DESCS[CARD_COUNT] = {
+    [CARD_SKELETONS]    = "Three cheap skeletons that swarm anything. A perfect distraction for big tanks.",
+    [CARD_GOBLINS]      = "Four fast goblins with deadly daggers. High damage, but fragile.",
+    [CARD_ZAP]          = "Instantly zaps a small area, damaging and stunning everything for 0.5 seconds.",
+    [CARD_KNIGHT]       = "A sturdy melee fighter. A reliable, no-nonsense defensive pick.",
+    [CARD_ARCHERS]      = "Two sharpshooters with long range that can hit both ground and air.",
+    [CARD_CANNON]       = "A fixed defense building that shoots ground troops. Draws enemy fire.",
+    [CARD_ARROWS]       = "A wide volley that shreds every enemy in a large area. Great against swarms.",
+    [CARD_GOBLIN_BARREL]= "Throws three goblins anywhere on the arena. Surprise pressure from above!",
+    [CARD_TESLA]        = "A hidden defense building that hits air and ground. Reveals only when enemies come close.",
+    [CARD_MUSKETEER]    = "A long-range sharpshooter. Hits air and ground with deadly precision.",
+    [CARD_VALKYRIE]     = "A tough warrior whose axe spins to hit everything around her.",
+    [CARD_MINI_PEKKA]   = "A lone warrior with devastating single hits. Shreds tanks and fighters alike.",
+    [CARD_HOG_RIDER]    = "Leaps over the river and only attacks buildings. Fast, relentless pressure.",
+    [CARD_FIREBALL]     = "A huge fireball that blasts a medium area. Heavy damage to grouped troops.",
+    [CARD_BABY_DRAGON]  = "A flying dragon that breathes splash fire. Hits both air and ground.",
+    [CARD_GIANT]        = "A massive wall of health that only attacks buildings. Lead the charge.",
+    [CARD_BALLOON]      = "A flying bomb that only attacks buildings. Explodes on death for area damage.",
+    [CARD_ROCKET]       = "The hardest-hitting spell in the game. Slow, huge damage, hits air.",
+};
+
+const char *card_desc(CardType type)
+{
+    if (type < 0 || type >= CARD_COUNT) return "";
+    return CARD_DESCS[type];
+}

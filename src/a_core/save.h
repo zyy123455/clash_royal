@@ -26,6 +26,7 @@ typedef struct {
     CardType deck[DECK_SIZE];        // 上次使用的牌組
     int      difficulty;             // AIDifficulty
     int      arenaTheme;             // M5c：ArenaTheme（0=糖果草原 1=糖霜冰川）
+    int      lang;                   // 語系（0=EN 1=ZH；CANDYRV3 起）
 
     // 統計
     int battles;                     // 總場次

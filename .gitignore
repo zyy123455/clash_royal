@@ -17,3 +17,6 @@ tools/*.exe
 # 系統暫存檔
 Thumbs.db
 Desktop.ini
+
+# selftest 截圖產物
+/*.png

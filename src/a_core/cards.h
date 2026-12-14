@@ -82,4 +82,7 @@ typedef struct {
 // 取得卡牌定義（唯讀）
 const CardDef *card_get(CardType type);
 
+// 取得卡牌描述文字（唯讀）
+const char *card_desc(CardType type);
+
 #endif // CARDS_H
