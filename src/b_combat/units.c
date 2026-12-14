@@ -288,45 +288,42 @@ static void acquire_target(Unit *u, Unit *units, const struct GameState *g)
         return;
     }
 
-    // 一般：皇室戰爭規則 — 防禦建築會吸引附近敵方小兵：
-    // 索敵範圍內有可打的敵方建築 → 優先打最近的建築
-    // （隱藏電塔揭曉前不能被鎖定；建築不會飛，無對空限制問題）
-    int bestB = -1;
-    float bestD2 = AGGRO_RANGE * AGGRO_RANGE;
+    // 一般：找「最近的敵方目標」（小兵或建築，取最近者）。
+    // 建築吸引保留：防禦建築（加農砲/電塔）會吸引附近敵兵，
+    // 但「更近的敵方小兵」優先，不會被較遠建築搶走（修正相鄰小兵被忽略）。
+    int bestB = -1, bestUnit = -1;
+    float bestBD2 = 1e30f, bestUnitD2 = 1e30f;
     for (int i = 0; i < MAX_UNITS; i++) {
         const Unit *t = &units[i];
         if (!t->alive) continue;
         if (t->team == u->team) continue;
-        if (!t->isBuilding) continue;
         if (t->hidden) continue;                   // 隱藏電塔：不能鎖定
         float d2 = dist2(u->x, u->y, t->x, t->y);
-        if (d2 < bestD2) { bestD2 = d2; bestB = i; }
+        if (t->isBuilding) {
+            if (d2 < bestBD2) { bestBD2 = d2; bestB = i; }
+        } else {
+            if (t->flying && !u->targetsAir) continue;   // 對空限制（只作用於 flying 小兵）
+            if (d2 < bestUnitD2) { bestUnitD2 = d2; bestUnit = i; }
+        }
     }
-    if (bestB >= 0) {
+
+    bool unitInRange  = (bestUnit >= 0 && bestUnitD2 <= AGGRO_RANGE * AGGRO_RANGE);
+    bool buildInRange = (bestB    >= 0 && bestBD2    <= AGGRO_RANGE * AGGRO_RANGE);
+
+    // 建築吸引：建築在索敵範圍內，且（無小兵 或 建築比最近小兵更近）→ 打建築
+    if (buildInRange && (!unitInRange || bestBD2 < bestUnitD2)) {
         u->targetType = TARGET_UNIT;
         u->targetIndex = bestB;
         return;
     }
-
-    // 無建築可打 → 索敵範圍內找最近可打的敵方小兵
-    int bestUnit = -1;
-    bestD2 = AGGRO_RANGE * AGGRO_RANGE;
-    for (int i = 0; i < MAX_UNITS; i++) {
-        const Unit *t = &units[i];
-        if (!t->alive) continue;
-        if (t->team == u->team) continue;
-        if (t->hidden) continue;                   // 隱藏電塔：不能鎖定
-        if (t->flying && !u->targetsAir) continue;   // 對空限制（只作用于 flying 小兵）
-        float d2 = dist2(u->x, u->y, t->x, t->y);
-        if (d2 < bestD2) { bestD2 = d2; bestUnit = i; }
-    }
-    if (bestUnit >= 0) {
+    // 否則打最近的敵方小兵
+    if (unitInRange) {
         u->targetType = TARGET_UNIT;
         u->targetIndex = bestUnit;
         return;
     }
 
-    // 無小兵可打 → 往最近敵塔推進
+    // 無小兵／建築可打 → 往最近敵塔推進
     int t = nearest_tower(g, u->team, u->x, u->y);
     if (t >= 0) { u->targetType = TARGET_TOWER; u->targetIndex = t; }
     else u->targetType = TARGET_NONE;
@@ -504,23 +501,9 @@ void units_update(Unit *units, struct GameState *g, float dt)
         }
         if (u->targetType == TARGET_NONE) continue;   // 無目標，待機
 
-        // 建築吸引（皇室戰爭規則）：目前目標不是建築（小兵或塔），
-        // 且索敵範圍內出現可打的敵方建築 → 立刻轉火建築
-        // （建築放下時即時生效，不用等目標失效）
-        bool onBuilding = (u->targetType == TARGET_UNIT &&
-                           units[u->targetIndex].isBuilding);
-        if (!onBuilding) {
-            for (int j = 0; j < MAX_UNITS; j++) {
-                const Unit *b = &units[j];
-                if (!b->alive || b->team == u->team) continue;
-                if (!b->isBuilding || b->hidden) continue;
-                float d2 = dist2(u->x, u->y, b->x, b->y);
-                if (d2 <= AGGRO_RANGE * AGGRO_RANGE) {
-                    acquire_target(u, units, g);
-                    break;
-                }
-            }
-        }
+        // 建築吸引已由 acquire_target 依距離正確處理：
+        // 防禦建築在索敵範圍內、且比最近敵方小兵更近時才會被鎖定，
+        // 否則優先攻擊更近的敵方小兵（修正相鄰小兵被忽略的問題）。
 
         float tx, ty;
         if (!target_pos(u, units, g, &tx, &ty)) {

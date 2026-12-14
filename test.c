@@ -1062,6 +1062,27 @@ static void test_balloon_targets_cannon(void)
     CHECK(g.units[balloon].targetIndex == cannon, "balloon targets the cannon specifically");
 }
 
+// --- 修正：相鄰敵方小兵優先於較遠建築（建築吸引不再蓋過更近的敵兵）---
+static void test_adjacent_unit_over_building(void)
+{
+    printf("[test_adjacent_unit_over_building]\n");
+    GameState g;
+    fresh_game(&g);
+    // 玩家騎士 (640,400)；敵方小兵(深藍)很近 (640,410)=10px；
+    // 敵方加農砲較遠 (640,460)=60px，仍在索敵範圍(88px)內。
+    // 騎士應先打更近的敵方小兵，而非被較遠建築搶走。
+    units_spawn(g.units, CARD_KNIGHT, TEAM_PLAYER, 640.0f, 400.0f);
+    units_spawn(g.units, CARD_MUSKETEER, TEAM_ENEMY, 640.0f, 410.0f);
+    units_spawn(g.units, CARD_CANNON, TEAM_ENEMY, 640.0f, 460.0f);
+    int knight   = find_unit(g.units, CARD_KNIGHT, TEAM_PLAYER);
+    int musketeer = find_unit(g.units, CARD_MUSKETEER, TEAM_ENEMY);
+    int cannon   = find_unit(g.units, CARD_CANNON, TEAM_ENEMY);
+    units_update(g.units, &g, 0.1f);
+    CHECK(g.units[knight].targetType == TARGET_UNIT, "knight targets a unit when one is adjacent");
+    CHECK(g.units[knight].targetIndex == musketeer, "knight targets the nearer enemy unit, not the farther building");
+    CHECK(g.units[knight].targetIndex != cannon, "knight does NOT switch to the farther building");
+}
+
 int main(void)
 {
     printf("=== Candy Royale headless regression tests ===\n");
@@ -1102,6 +1123,7 @@ int main(void)
     test_building_air_attracted();
     test_tesla_attraction();
     test_balloon_targets_cannon();
+    test_adjacent_unit_over_building();
     printf("=== %d passed, %d failed ===\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }
