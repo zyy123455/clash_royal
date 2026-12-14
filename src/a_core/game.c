@@ -40,6 +40,9 @@ void game_init_with_deck(GameState *g, const CardType *playerDeck)
 
     // M6c：清空 FX 事件池
     for (int i = 0; i < FX_MAX; i++) g->fx[i].active = false;
+
+    // 清空待生效法術池
+    for (int i = 0; i < PENDING_SPELL_MAX; i++) g->pendingSpells[i].active = false;
 }
 
 void game_init(GameState *g)
@@ -134,6 +137,9 @@ void game_update(GameState *g, float dt)
     g->enemyElixir += ELIXIR_BASE_RATE * mult * ai_elixir_mult() * dt;
     if (g->enemyElixir > ELIXIR_MAX) g->enemyElixir = ELIXIR_MAX;
 
+    // --- 待生效法術：飛行時間到 → 落地結算（傷害／生成／勝負檢查）---
+    game_update_spells(g, dt);
+
     // --- 小兵更新（移動、索敵、攻擊、塔反擊、勝負檢查）---
     units_update(g->units, g, dt);
 
@@ -173,6 +179,87 @@ bool game_play_card(GameState *g, int handSlot, float x, float y)
     return game_play_card_side(g, 0, handSlot, x, y);
 }
 
+// 法術落地結算：對範圍內的「對側塔」＋「對側小兵」造成傷害、
+// 落地生成小兵（哥布林滾桶），並檢查勝負。
+// Zap（flight=0）出牌瞬間立即呼叫；其他法術由 game_update_spells
+// 在飛行時間到達時呼叫。
+static void apply_spell_impact(GameState *g, CardType card, int side, float x, float y)
+{
+    const CardDef *def = card_get(card);
+    if (def == NULL) return;
+
+    TowerSide *mine = (side == 0) ? &g->player : &g->enemy;
+    TowerSide *foe  = (side == 0) ? &g->enemy  : &g->player;
+    UnitTeam  team  = (side == 0) ? TEAM_PLAYER : TEAM_ENEMY;
+
+    float radius = def->spellRadius * TILE_PX;
+    float r2 = radius * radius;
+
+    // 塔傷害（spellDamageTower；0 = 與 spellDamage 相同）
+    int towerDmg = (def->spellDamageTower > 0) ? def->spellDamageTower
+                                               : def->spellDamage;
+
+    // 塔
+    for (int i = 0; i < TOWERS_PER_SIDE; i++) {
+        float tx, ty;
+        arena_tower_center(1 - side, i, &tx, &ty);   // 對側的塔
+        float dx = x - tx, dy = y - ty;
+        if (dx * dx + dy * dy <= r2) {
+            tower_apply_damage(foe, i, (float)towerDmg, mine);
+        }
+    }
+
+    // 小兵（對側、範圍內；遵守對空限制）
+    for (int i = 0; i < MAX_UNITS; i++) {
+        Unit *u = &g->units[i];
+        if (!u->alive) continue;
+        if (u->team == team) continue;                    // 不打自己側
+        if (u->flying && !def->spellAffectsAir) continue; // 對空限制
+        float dx = x - u->x, dy = y - u->y;
+        if (dx * dx + dy * dy <= r2) {
+            u->hp -= (float)def->spellDamage;
+            if (u->hp <= 0.0f) {
+                units_kill(u, g->units, g);   // 氣球死亡爆裂可連鎖
+            } else if (def->stunDuration > 0.0f) {
+                u->stunTimer = def->stunDuration;   // M5a：Zap 眩暈
+            }
+        }
+    }
+
+    // 哥布林滾桶：落地生成小兵（對 casting 側）
+    if (def->spawnCard != CARD_COUNT) {
+        units_spawn_ex(g->units, def->spawnCard, team, x, y, def->spawnCount);
+    }
+
+    game_check_end(g);
+}
+
+// 待生效法術更新：飛行時間到的法術落地結算。
+// 遊戲已結束時清空所有待生效法術（不再結算）。
+void game_update_spells(GameState *g, float dt)
+{
+    if (g->phase != PHASE_PLAYING) {
+        for (int i = 0; i < PENDING_SPELL_MAX; i++)
+            g->pendingSpells[i].active = false;
+        return;
+    }
+
+    for (int i = 0; i < PENDING_SPELL_MAX; i++) {
+        PendingSpell *ps = &g->pendingSpells[i];
+        if (!ps->active) continue;
+        ps->t += dt;
+        if (ps->t < ps->flight) continue;
+        ps->active = false;
+        apply_spell_impact(g, ps->card, ps->side, ps->x, ps->y);
+        if (g->phase != PHASE_PLAYING) {
+            // 落地瞬間拆掉國王塔 → 遊戲結束，捨棄其餘飛行中法術
+            for (int j = 0; j < PENDING_SPELL_MAX; j++)
+                g->pendingSpells[j].active = false;
+            return;
+        }
+    }
+}
+
 bool game_play_card_side(GameState *g, int side, int handSlot, float x, float y)
 {
     if (g->phase != PHASE_PLAYING) return false;
@@ -180,8 +267,6 @@ bool game_play_card_side(GameState *g, int side, int handSlot, float x, float y)
 
     Deck       *deck  = (side == 0) ? &g->playerDeck : &g->enemyDeck;
     float      *elix  = (side == 0) ? &g->elixir     : &g->enemyElixir;
-    TowerSide  *mine  = (side == 0) ? &g->player     : &g->enemy;
-    TowerSide  *foe   = (side == 0) ? &g->enemy      : &g->player;
     UnitTeam    team  = (side == 0) ? TEAM_PLAYER    : TEAM_ENEMY;
 
     CardType card = deck_get(deck, handSlot);
@@ -210,47 +295,24 @@ bool game_play_card_side(GameState *g, int side, int handSlot, float x, float y)
     if (side == 0) g->playerCardsPlayed++;
 
     if (def->category == CARD_SPELL) {
-        // --- 法術：對範圍內的「對側塔」＋「對側小兵」造成傷害 ---
-        float radius = def->spellRadius * TILE_PX;
-        float r2 = radius * radius;
-
-        // 塔傷害（spellDamageTower；0 = 與 spellDamage 相同）
-        int towerDmg = (def->spellDamageTower > 0) ? def->spellDamageTower
-                                                   : def->spellDamage;
-
-        // 塔
-        for (int i = 0; i < TOWERS_PER_SIDE; i++) {
-            float tx, ty;
-            arena_tower_center(1 - side, i, &tx, &ty);   // 對側的塔
-            float dx = x - tx, dy = y - ty;
-            if (dx * dx + dy * dy <= r2) {
-                tower_apply_damage(foe, i, (float)towerDmg, mine);
+        // --- 法術：飛行時間後落地才生效（Zap 除外＝立即）---
+        float flight = card_spell_flight(card);
+        if (flight <= 0.0f) {
+            apply_spell_impact(g, card, side, x, y);   // Zap：立即生效
+        } else {
+            // 註冊待生效法術：flight 秒後由 game_update_spells 落地結算
+            for (int i = 0; i < PENDING_SPELL_MAX; i++) {
+                if (g->pendingSpells[i].active) continue;
+                PendingSpell *ps = &g->pendingSpells[i];
+                ps->active = true;
+                ps->card   = card;
+                ps->side   = side;
+                ps->x = x;  ps->y = y;
+                ps->t = 0.0f;
+                ps->flight = flight;
+                break;
             }
         }
-
-        // 小兵（對側、範圍內；遵守對空限制）
-        for (int i = 0; i < MAX_UNITS; i++) {
-            Unit *u = &g->units[i];
-            if (!u->alive) continue;
-            if (u->team == team) continue;                    // 不打自己側
-            if (u->flying && !def->spellAffectsAir) continue; // 對空限制
-            float dx = x - u->x, dy = y - u->y;
-            if (dx * dx + dy * dy <= r2) {
-                u->hp -= (float)def->spellDamage;
-                if (u->hp <= 0.0f) {
-                    units_kill(u, g->units, g);   // 氣球死亡爆裂可連鎖
-                } else if (def->stunDuration > 0.0f) {
-                    u->stunTimer = def->stunDuration;   // M5a：Zap 眩暈
-                }
-            }
-        }
-
-        // 哥布林滾桶：落地生成小兵（對 casting 側）
-        if (def->spawnCard != CARD_COUNT) {
-            units_spawn_ex(g->units, def->spawnCard, team, x, y, def->spawnCount);
-        }
-
-        game_check_end(g);
     } else {
         // --- 小兵卡：生成單位（此側）---
         units_spawn(g->units, card, team, x, y);

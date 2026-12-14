@@ -184,6 +184,9 @@ static void test_spells(void)
     arena_tower_center(1, TOWER_PRINCESS_L, &tx, &ty);   // 敵左塔 (568,144)
     bool ok = game_play_card(&g, 0, tx, ty);
     CHECK(ok, "fireball anywhere in bounds");
+    CHECK(g.enemy.tower[TOWER_PRINCESS_L].hp == PRINCESS_TOWER_HP,
+          "fireball damage delayed (pending spell, not instant)");
+    game_update_spells(&g, 1.0f);   // 落地結算
     CHECK(g.enemy.tower[TOWER_PRINCESS_L].hp == PRINCESS_TOWER_HP - 207.0f,
           "fireball damages tower 207 (spellDamageTower)");
 
@@ -194,6 +197,7 @@ static void test_spells(void)
     units_spawn(g2.units, CARD_BABY_DRAGON, TEAM_ENEMY, 640.0f, 150.0f);
     g2.playerDeck.hand[0] = CARD_FIREBALL;
     game_play_card(&g2, 0, 640.0f, 150.0f);
+    game_update_spells(&g2, 1.0f);   // 落地結算
     int aliveAfterFireball = 0;
     for (int i = 0; i < MAX_UNITS; i++) if (g2.units[i].alive) aliveAfterFireball++;
     CHECK(aliveAfterFireball == 1 && g2.units[0].hp == 1152.0f,
@@ -205,6 +209,7 @@ static void test_spells(void)
     units_spawn(g3.units, CARD_BABY_DRAGON, TEAM_ENEMY, 640.0f, 150.0f);
     g3.playerDeck.hand[0] = CARD_ARROWS;
     game_play_card(&g3, 0, 640.0f, 150.0f);
+    game_update_spells(&g3, 1.1f);   // 落地結算
     int aliveAfterArrows = 0;
     for (int i = 0; i < MAX_UNITS; i++) if (g3.units[i].alive) aliveAfterArrows++;
     CHECK(aliveAfterArrows == 1 && g3.units[0].hp == 1152.0f - 122.0f,
@@ -582,6 +587,10 @@ static void test_rocket(void)
     units_spawn(g.units, CARD_BABY_DRAGON, TEAM_ENEMY, 640.0f, 250.0f);   // 飛行（1152hp）
     bool ok = game_play_card(&g, 0, 640.0f, 250.0f);
     CHECK(ok, "rocket cast");
+    int aliveMid = 0;
+    for (int i = 0; i < MAX_UNITS; i++) if (g.units[i].alive) aliveMid++;
+    CHECK(aliveMid == 1, "rocket damage delayed (pending spell)");
+    game_update_spells(&g, 1.5f);   // 落地結算
     int alive = 0;
     for (int i = 0; i < MAX_UNITS; i++) if (g.units[i].alive) alive++;
     CHECK(alive == 0, "rocket kills air units (1484 > 1152)");
@@ -1083,6 +1092,40 @@ static void test_adjacent_unit_over_building(void)
     CHECK(g.units[knight].targetIndex != cannon, "knight does NOT switch to the farther building");
 }
 
+// --- 修正：只打建築單位「不被遠處建築吸引」（建築必須比最近敵塔更近才打）---
+// 重現 bug：巨人（只打建築）靠近敵塔，敵方加農砲卻放在很遠的我方半場。
+// 最近敵塔(≈91px) < 加農砲(250px) → 巨人應直直往敵塔，不被遠處加農砲吸走。
+static void test_distant_building_ignored_giant(void)
+{
+    printf("[test_distant_building_ignored_giant]\n");
+    GameState g;
+    fresh_game(&g);
+    units_spawn(g.units, CARD_GIANT,  TEAM_PLAYER, 640.0f, 200.0f);  // 靠近敵方半場、近敵塔
+    units_spawn(g.units, CARD_CANNON, TEAM_ENEMY,  640.0f, 450.0f);  // 加農砲在很遠的我方半場
+    int giant  = find_unit(g.units, CARD_GIANT,  TEAM_PLAYER);
+    int cannon = find_unit(g.units, CARD_CANNON, TEAM_ENEMY);
+    units_update(g.units, &g, 0.1f);
+    CHECK(g.units[giant].targetType == TARGET_TOWER, "giant ignores distant building, targets tower");
+    CHECK(g.units[giant].targetIndex != cannon, "giant does NOT target the distant cannon");
+}
+
+// --- 修正：飛行＋只打建築（氣球）同樣不被遠處建築吸引 ---
+// 氣球（TEAM_ENEMY）靠近我方塔，我方加農砲放在很遠的敵方半場。
+// 最近我方塔(≈99px) < 加農砲(230px) → 氣球應直直往我方塔。
+static void test_distant_building_ignored_balloon(void)
+{
+    printf("[test_distant_building_ignored_balloon]\n");
+    GameState g;
+    fresh_game(&g);
+    units_spawn(g.units, CARD_BALLOON, TEAM_ENEMY,  640.0f, 380.0f);  // 飛行、靠近我方塔
+    units_spawn(g.units, CARD_CANNON,  TEAM_PLAYER, 640.0f, 150.0f);  // 加農砲在很遠的敵方半場
+    int balloon = find_unit(g.units, CARD_BALLOON, TEAM_ENEMY);
+    int cannon  = find_unit(g.units, CARD_CANNON,  TEAM_PLAYER);
+    units_update(g.units, &g, 0.1f);
+    CHECK(g.units[balloon].targetType == TARGET_TOWER, "balloon ignores distant building, targets tower");
+    CHECK(g.units[balloon].targetIndex != cannon, "balloon does NOT target the distant cannon");
+}
+
 int main(void)
 {
     printf("=== Candy Royale headless regression tests ===\n");
@@ -1124,6 +1167,8 @@ int main(void)
     test_tesla_attraction();
     test_balloon_targets_cannon();
     test_adjacent_unit_over_building();
+    test_distant_building_ignored_giant();
+    test_distant_building_ignored_balloon();
     printf("=== %d passed, %d failed ===\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

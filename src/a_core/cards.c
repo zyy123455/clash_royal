@@ -61,3 +61,16 @@ const char *card_desc(CardType type)
     if (type < 0 || type >= CARD_COUNT) return "";
     return CARD_DESCS[type];
 }
+
+// 法術飛行時間：Zap 立即；火球／箭雨／火箭／滾桶各有擲出→落地的延遲。
+// 數值偏長，讓玩家有足夠時間看到法術飛入並反應（可再依手感調整）。
+float card_spell_flight(CardType type)
+{
+    switch (type) {
+        case CARD_FIREBALL:      return 0.9f;
+        case CARD_ARROWS:        return 1.0f;
+        case CARD_ROCKET:        return 1.4f;
+        case CARD_GOBLIN_BARREL: return 1.4f;
+        default:                 return 0.0f;   // Zap 等＝立即生效
+    }
+}

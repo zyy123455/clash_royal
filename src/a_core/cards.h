@@ -85,4 +85,9 @@ const CardDef *card_get(CardType type);
 // 取得卡牌描述文字（唯讀）
 const char *card_desc(CardType type);
 
+// 法術飛行時間（秒）：0 = 立即生效（Zap）；
+// 其他法術擲出後需等飛行時間落地才造成傷害／生成小兵。
+// 視覺層（render.c）用相同時間同步飛行動畫，確保「看到落地＝傷害生效」。
+float card_spell_flight(CardType type);
+
 #endif // CARDS_H
