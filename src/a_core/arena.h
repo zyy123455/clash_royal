@@ -54,6 +54,11 @@
 #define DEPLOY_ENEMY_MIN_Y (ARENA_Y)        // 敵方半場上界 = 40
 #define DEPLOY_ENEMY_MAX_Y (RIVER_Y)        // 敵方半場下界 = 280
 
+// --- 國王塔禁放區（符合皇室戰爭）---
+// 摧毀公主塔後可部署到敵方半場，但不能「貼著」敵方國王塔放兵。
+// 以國王塔中心為圓心、此半徑為圓的範圍內禁止部署。
+#define KING_NO_DEPLOY_RADIUS (3.0f * TILE_PX)   // 3 格 = 48px
+
 // 判斷座標是否在我方半場（可部署）
 bool arena_is_own_half(float x, float y);
 
@@ -63,6 +68,10 @@ bool arena_in_bounds(float x, float y);
 // 取得某側某塔的「中心座標」。
 // side: 0=我方(下) 1=敵方(上)；idx: TOWER_PRINCESS_L / TOWER_PRINCESS_R / TOWER_KING
 void arena_tower_center(int side, int idx, float *cx, float *cy);
+
+// 判斷座標是否落在某側「國王塔禁放區」內（中心距離 <= KING_NO_DEPLOY_RADIUS）。
+// side: 0=我方國王塔 1=敵方國王塔
+bool arena_near_king(int side, float x, float y);
 
 // --- M5c：場景／競技場主題 ---
 typedef enum {

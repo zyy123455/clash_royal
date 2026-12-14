@@ -2,6 +2,7 @@
 // arena.c — 戰場判定實作
 // ============================================================
 #include "arena.h"
+#include "towers.h"   // TOWER_KING
 
 bool arena_is_own_half(float x, float y)
 {
@@ -31,6 +32,15 @@ void arena_tower_center(int side, int idx, float *cx, float *cy)
     }
     if (cx) *cx = x + TOWER_W / 2.0f;
     if (cy) *cy = y + TOWER_H / 2.0f;
+}
+
+bool arena_near_king(int side, float x, float y)
+{
+    float cx, cy;
+    arena_tower_center(side, TOWER_KING, &cx, &cy);
+    float dx = x - cx, dy = y - cy;
+    float r = KING_NO_DEPLOY_RADIUS;
+    return (dx * dx + dy * dy) <= r * r;
 }
 
 const char *arena_theme_name(ArenaTheme theme)

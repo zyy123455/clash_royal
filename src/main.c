@@ -1102,6 +1102,14 @@ int main(int argc, char *argv[])
                     DrawRectangleLines(ARENA_X, ARENA_Y, ARENA_W / 2, RIVER_Y - ARENA_Y, (Color){ 0, 150, 0, 120 });
                 if (game.enemy.tower[TOWER_PRINCESS_R].destroyed)
                     DrawRectangleLines((int)midX, ARENA_Y, ARENA_W / 2, RIVER_Y - ARENA_Y, (Color){ 0, 150, 0, 120 });
+
+                // 國王塔禁放區：任一公主塔倒下（擴張啟動）時，環繞敵方國王塔畫紅圈提示
+                if (game.enemy.tower[TOWER_PRINCESS_L].destroyed ||
+                    game.enemy.tower[TOWER_PRINCESS_R].destroyed) {
+                    float kcx = E_KING_X + TOWER_W / 2.0f;
+                    float kcy = E_KING_Y + TOWER_H / 2.0f;
+                    DrawCircleLines((int)kcx, (int)kcy, KING_NO_DEPLOY_RADIUS, (Color){ 220, 40, 40, 160 });
+                }
             }
 
             // 塔（杯子蛋糕＋血條）
@@ -1309,6 +1317,11 @@ int main(int argc, char *argv[])
                             : lang_t("Your king tower was destroyed!", "你的國王塔被摧毀！");
                         break;
                     case END_CROWNS: reason = lang_t("Time up - crown advantage.", "時間到－皇冠領先。"); break;
+                    case END_TIEBREAKER:
+                        reason = (game.phase == PHASE_WIN)
+                            ? lang_t("Tiebreaker - enemy tower had lower HP.", "Tiebreaker－敵方塔血量較低。")
+                            : lang_t("Tiebreaker - your tower had lower HP.", "Tiebreaker－你的塔血量較低。");
+                        break;
                     case END_DRAW:   reason = lang_t("Time up - dead even.", "時間到－平手。"); break;
                     default: break;
                 }

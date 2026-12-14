@@ -585,6 +585,18 @@ void render_draw_unit(const Unit *u)
         }
         DrawRectangle(bx, by, (int)(bw * ratio), bh, hpFill);
     }
+
+    // 部署延遲指示：縮小中的光環（越接近可行動越小、越亮），
+    // 讓玩家看懂「單位剛放下、還沒開始行動」。
+    if (u->deployTimer > 0.0f) {
+        float prog = u->deployTimer / DEPLOY_DELAY;   // 1 → 0（交錯生成可能 >1）
+        if (prog > 1.0f) prog = 1.0f;
+        float ringR = r + 4.0f + prog * 10.0f;
+        Color tc = team_color(u->team);
+        int alpha = (int)(110 + 110 * (1.0f - prog));
+        DrawCircleLines((int)cx, (int)cy, (int)ringR, (Color){ tc.r, tc.g, tc.b, alpha });
+        DrawCircleLines((int)cx, (int)cy, (int)(ringR - 2.0f), (Color){ 255, 255, 255, alpha / 2 });
+    }
 }
 
 // ============================================================

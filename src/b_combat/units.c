@@ -12,6 +12,14 @@
 // 塔攻擊冷卻計時（每側每塔一個；units_init 時重置）
 static float towerCd[2][TOWERS_PER_SIDE] = {0};
 
+// 部署延遲開關（預設開）。headless 邏輯測試關掉，讓小兵立即行動。
+static bool g_deployDelayEnabled = true;
+
+void units_set_deploy_delay(bool enabled)
+{
+    g_deployDelayEnabled = enabled;
+}
+
 // --- 小工具 ---
 
 static float dist2(float ax, float ay, float bx, float by)
@@ -134,6 +142,8 @@ int units_spawn_ex(Unit *units, CardType card, UnitTeam team,
         u->radius = UNIT_RADIUS;
         u->splashRadius = def->splashRadius * TILE_PX;   // M5a：濺射半徑
         u->stunTimer = 0.0f;
+        // 部署延遲（多隻交錯）；測試模式可關掉
+        u->deployTimer = g_deployDelayEnabled ? DEPLOY_DELAY + i * DEPLOY_STAGGER : 0.0f;
         u->deathBombDamage = (float)def->deathBombDamage;
         u->deathBombRadius = def->deathBombRadius * TILE_PX;
         u->targetType = TARGET_NONE;
@@ -479,6 +489,12 @@ void units_update(Unit *units, struct GameState *g, float dt)
         // M5a：眩暈中 — 不移動、不攻擊、不索敵
         if (u->stunTimer > 0.0f) {
             u->stunTimer -= dt;
+            continue;
+        }
+
+        // 部署延遲：剛放下，短時間不能移動/攻擊/索敵（但可被攻擊）
+        if (u->deployTimer > 0.0f) {
+            u->deployTimer -= dt;
             continue;
         }
 

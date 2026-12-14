@@ -8,7 +8,8 @@
 
 #define MATCH_TIME      180.0f   // 全場 3 分鐘
 #define OVERTIME_TIME   120.0f   // 加時賽 2 分鐘（第4、5分鐘）
-#define ELIXIR_BASE_RATE 0.7f    // 1x 倍率：每秒 +0.7（約 1.4 秒 +1）
+// 1x 倍率：真實皇室戰爭為「1 滴／2.8 秒」＝ 1/2.8 ≈ 0.357/秒
+#define ELIXIR_BASE_RATE (1.0f / 2.8f)
 
 void game_init_with_deck(GameState *g, const CardType *playerDeck)
 {
@@ -44,6 +45,17 @@ void game_init_with_deck(GameState *g, const CardType *playerDeck)
 void game_init(GameState *g)
 {
     game_init_with_deck(g, NULL);
+}
+
+// Tiebreaker 用：取得某側「存活塔中最低血量」。無存活塔回傳極大值。
+static float lowest_tower_hp(const TowerSide *s)
+{
+    float best = 1e30f;
+    for (int i = 0; i < TOWERS_PER_SIDE; i++) {
+        if (s->tower[i].destroyed) continue;
+        if (s->tower[i].hp < best) best = s->tower[i].hp;
+    }
+    return best;
 }
 
 void game_update(GameState *g, float dt)
@@ -83,8 +95,24 @@ void game_update(GameState *g, float dt)
             g->endReason = END_CROWNS;
             audio_play_sfx(SFX_LOSE);  // M4b: 失敗音效
         } else {
-            g->phase = PHASE_DRAW; g->winnerSide = -1;
-            g->endReason = END_DRAW;
+            // 皇冠平手（只在加時結束仍平手時到達）→ Tiebreaker：
+            // 比雙方「存活塔最低血量」，最低者輸；完全相同才平手。
+            float pMin = lowest_tower_hp(&g->player);
+            float eMin = lowest_tower_hp(&g->enemy);
+            if (pMin < eMin) {
+                // 玩家最低血塔較低 → 玩家輸
+                g->phase = PHASE_LOSE; g->winnerSide = 1;
+                g->endReason = END_TIEBREAKER;
+                audio_play_sfx(SFX_LOSE);  // M4b: 失敗音效
+            } else if (eMin < pMin) {
+                // 敵方最低血塔較低 → 敵方輸
+                g->phase = PHASE_WIN;  g->winnerSide = 0;
+                g->endReason = END_TIEBREAKER;
+                audio_play_sfx(SFX_WIN);  // M4b: 勝利音效
+            } else {
+                g->phase = PHASE_DRAW; g->winnerSide = -1;
+                g->endReason = END_DRAW;
+            }
         }
         return;
     }
@@ -265,7 +293,9 @@ bool game_can_deploy_side(const GameState *g, int side, float x, float y)
         if (y >= DEPLOY_MIN_Y) return true;
 
         // 擴大：摧毀敵方公主塔 → 該側敵方半場（河流以上）可部署
+        // 但不可貼著敵方國王塔（符合皇室戰爭：國王塔近身禁放）
         if (y < RIVER_Y) {
+            if (arena_near_king(1, x, y)) return false;
             if (g->enemy.tower[TOWER_PRINCESS_L].destroyed && x < midX) return true;
             if (g->enemy.tower[TOWER_PRINCESS_R].destroyed && x >= midX) return true;
         }
@@ -275,7 +305,9 @@ bool game_can_deploy_side(const GameState *g, int side, float x, float y)
         if (y <= DEPLOY_ENEMY_MAX_Y) return true;
 
         // 擴大：摧毀我方公主塔 → 該側我方半場（河流以下）可部署
+        // 但不可貼著我方國王塔（對稱規則）
         if (y > RIVER_Y + RIVER_H) {
+            if (arena_near_king(0, x, y)) return false;
             if (g->player.tower[TOWER_PRINCESS_L].destroyed && x < midX) return true;
             if (g->player.tower[TOWER_PRINCESS_R].destroyed && x >= midX) return true;
         }
@@ -299,5 +331,22 @@ void game_check_end(GameState *g)
         g->endReason = END_KING_TOWER;
         audio_play_sfx(SFX_LOSE);  // M4b: 失敗音效
         return;
+    }
+
+    // 加時 sudden-death：第一座塔被拆（皇冠領先）即獲勝。
+    // 若雙方同幀各拆一座 → 皇冠仍相等 → 加時繼續（符合皇室戰爭）。
+    if (g->overtime) {
+        if (g->player.crowns > g->enemy.crowns) {
+            g->phase = PHASE_WIN;  g->winnerSide = 0;
+            g->endReason = END_CROWNS;
+            audio_play_sfx(SFX_WIN);  // M4b: 勝利音效
+            return;
+        }
+        if (g->enemy.crowns > g->player.crowns) {
+            g->phase = PHASE_LOSE; g->winnerSide = 1;
+            g->endReason = END_CROWNS;
+            audio_play_sfx(SFX_LOSE);  // M4b: 失敗音效
+            return;
+        }
     }
 }

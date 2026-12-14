@@ -35,7 +35,8 @@ typedef enum {
     END_NONE = 0,
     END_KING_TOWER,  // 國王塔被拆（直接勝／敗）
     END_CROWNS,      // 時間到，皇冠多者勝
-    END_DRAW         // 時間到，平手
+    END_TIEBREAKER,  // 加時平手→比最低血量塔（低者敗）
+    END_DRAW         // 時間到，平手（Tiebreaker 也完全相同時）
 } GameEndReason;
 
 // --- M6c：攻擊 FX 事件（純視覺）---
