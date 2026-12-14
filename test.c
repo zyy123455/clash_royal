@@ -26,6 +26,7 @@ static int g_pass = 0, g_fail = 0;
 // 產生一個乾淨的遊戲狀態
 static void fresh_game(GameState *g)
 {
+    ai_seed_fixed();   // 鎖定 AI 種子 → headless 測試可重現
     game_init(g);
 }
 

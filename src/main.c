@@ -203,6 +203,7 @@ int main(int argc, char *argv[])
     DeployEffect effects[MAX_EFFECTS] = {0};
     GamePhase prevPhase = PHASE_PLAYING;   // M3e：偵測結束瞬間（生成彩帶）
     float winConfettiTimer = 0.0f;         // M3e：勝利畫面持續彩帶計時
+    bool paused = false;                   // 對戰暫停（ESC／空白鍵切換）
 
     // M5a：牌組選擇狀態
     AppState appState = APP_DECK_SELECT;
@@ -296,6 +297,7 @@ int main(int argc, char *argv[])
                         game_init_with_deck(&game, chosen);
                         remember_deck(chosen, aiDiff, arenaTheme);   // M8b＋M5c
                         selectedSlot = -1;
+                        paused = false;
                         for (int i = 0; i < MAX_EFFECTS; i++) effects[i].active = false;
                         render_clear_particles();
                         appState = APP_PLAYING;
@@ -393,6 +395,7 @@ int main(int argc, char *argv[])
                 game_init_with_deck(&game, chosen);
                 remember_deck(chosen, aiDiff, arenaTheme);   // M8b＋M5c：記住牌組、難度與場景
                 selectedSlot = -1;
+                paused = false;
                 for (int i = 0; i < MAX_EFFECTS; i++) effects[i].active = false;
                 render_clear_particles();
                 appState = APP_PLAYING;
@@ -506,7 +509,9 @@ int main(int argc, char *argv[])
             continue;
         }
 
-        // --- 更新 ---
+        // --- 更新（暫停時凍結所有計時／邏輯）---
+        if (!paused)
+        {
         float prevEnemyTimer = game.lastEnemyTimer;
         game_update(&game, dt);
         render_update_particles(dt);
@@ -566,9 +571,10 @@ int main(int argc, char *argv[])
                 if (effects[i].timer <= 0) effects[i].active = false;
             }
         }
+        }   // end if (!paused)
 
-        // --- 輸入：選牌 + 出牌（遊戲結束後鎖定）---
-        if (game.phase == PHASE_PLAYING && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+        // --- 輸入：選牌 + 出牌（遊戲結束後鎖定；暫停時鎖定）---
+        if (!paused && game.phase == PHASE_PLAYING && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
         {
             Vector2 mouse = GetMousePosition();
 
@@ -664,6 +670,20 @@ int main(int argc, char *argv[])
                     selectedSlot = -1;
                 }
             }
+        }
+
+        // --- 暫停切換（ESC／空白鍵；僅對戰中、遊戲未結束時有效）---
+        if (appState == APP_PLAYING && game.phase == PHASE_PLAYING)
+        {
+            if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_SPACE))
+            {
+                paused = !paused;
+                audio_play_sfx(SFX_UI_CLICK);
+            }
+        }
+        else if (paused)
+        {
+            paused = false;   // 離開對戰／遊戲結束 → 自動解除暫停
         }
 
         // --- 繪製 ---
@@ -830,6 +850,23 @@ int main(int argc, char *argv[])
                 DrawText("spells can be thrown anywhere", 20, 638, 13, GRAY);
             }
 
+            // --- 暫停畫面（ESC／空白鍵切換）---
+            if (paused)
+            {
+                DrawRectangle(0, 0, screenWidth, screenHeight, (Color){ 20, 12, 30, 175 });
+
+                const char *title = "PAUSED";
+                int twp = MeasureText(title, 60);
+                DrawText(title, (screenWidth - twp) / 2, 250, 60, RAYWHITE);
+
+                const char *hint1 = "Press ESC or SPACE to resume";
+                DrawText(hint1, (screenWidth - MeasureText(hint1, 20)) / 2, 340, 20,
+                         (Color){ 220, 210, 240, 255 });
+
+                const char *hint2 = "M: mute   [ / ]: volume   F12: screenshot";
+                DrawText(hint2, (screenWidth - MeasureText(hint2, 15)) / 2, 372, 15, GRAY);
+            }
+
             // 遊戲結束畫面（M3e 糖果包裝：巧克力框＋奶油面板＋彩帶）
             if (game.phase != PHASE_PLAYING)
             {
@@ -938,6 +975,7 @@ int main(int argc, char *argv[])
                     appState = APP_DECK_SELECT;
                     game_init(&game);
                     selectedSlot = -1;
+                    paused = false;
                     for (int i = 0; i < MAX_EFFECTS; i++) effects[i].active = false;
                     render_clear_particles();
                 }

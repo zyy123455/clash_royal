@@ -17,7 +17,11 @@ typedef enum {
 } AIDifficulty;
 
 // 初始化 AI 狀態（game_init 時呼叫；保留目前難度，重設計時器／種子）
+// 預設每場用時間種子 → 隨機決策不重播；測試可先 ai_seed_fixed() 鎖定。
 void ai_init(void);
+
+// 測試用：鎖定固定種子（24680），讓 AI 決策可重現（需在 ai_init 前呼叫）
+void ai_seed_fixed(void);
 
 // 每幀更新 AI（內部倒計時決定何時行動）
 void ai_update(GameState *g, float dt);
