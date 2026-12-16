@@ -143,6 +143,8 @@ int units_spawn_ex(Unit *units, CardType card, UnitTeam team,
         u->attackCooldown = def->attackCooldown;
         u->attackTimer = 0.0f;
         u->moveSpeed = def->moveSpeed * TILE_PX;
+        u->vx = 0.0f;
+        u->vy = 0.0f;
         u->radius = UNIT_RADIUS;
         u->splashRadius = def->splashRadius * TILE_PX;   // M5a：濺射半徑
         u->stunTimer = 0.0f;
@@ -387,10 +389,13 @@ static void move_unit(Unit *u, float tx, float ty, float dt)
 
     float dx = wx - u->x, dy = wy - u->y;
     float d = sqrtf(dx * dx + dy * dy);
-    if (d < 1.0f) return;   // 已到 waypoint
+    if (d < 1.0f) { u->vx = 0.0f; u->vy = 0.0f; return; }   // 已到 waypoint
 
     float step = u->moveSpeed * dt;
     if (step > d) step = d;
+    // 記錄速度向量（像素/秒），供 AI 法術預判外推位置
+    u->vx = dx / d * u->moveSpeed;
+    u->vy = dy / d * u->moveSpeed;
     u->x += dx / d * step;
     u->y += dy / d * step;
 }
@@ -515,6 +520,8 @@ void units_update(Unit *units, struct GameState *g, float dt)
 
         if (dist <= reach) {
             // 範圍內：攻擊，不移動
+            u->vx = 0.0f;
+            u->vy = 0.0f;
             if (u->attackTimer <= 0.0f) {
                 perform_attack(u, units, g);
                 u->attackTimer = u->attackCooldown;

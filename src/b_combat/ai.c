@@ -171,10 +171,30 @@ static int find_threat(const GameState *g, float *threatX, float *threatY)
 
 // --- 法術評估 ---
 
+// 法術預判：以 flight 秒外推小兵位置。
+// 假設小兵以目前速度向量直線移動，並夾在戰場內（避免預測到界外）。
+// 回傳預測位置寫入 *ox, *oy。
+static void predict_unit_pos(const Unit *u, float flight, float *ox, float *oy)
+{
+    float px = u->x + u->vx * flight;
+    float py = u->y + u->vy * flight;
+
+    // 夾在戰場內（預留半徑，與部署夾邊一致）
+    float minX = ARENA_X + u->radius, maxX = ARENA_X + ARENA_W - u->radius;
+    float minY = ARENA_Y + u->radius, maxY = ARENA_Y + ARENA_H - u->radius;
+    if (px < minX) px = minX; else if (px > maxX) px = maxX;
+    if (py < minY) py = minY; else if (py > maxY) py = maxY;
+
+    *ox = px;
+    *oy = py;
+}
+
 // 統計 (x,y) 半徑 radius 內、可被法術傷到的玩家小兵數量與總血量。
+// 使用 flight 秒「預測位置」評估（法術落地時小兵實際所在位置）。
 // groundOnly：火球不能打飛行 → 只算地面。
 static void count_player_units(const GameState *g, float x, float y, float radius,
-                               bool groundOnly, int *count, float *totalHp)
+                               float flight, bool groundOnly,
+                               int *count, float *totalHp)
 {
     *count = 0;
     *totalHp = 0.0f;
@@ -183,7 +203,10 @@ static void count_player_units(const GameState *g, float x, float y, float radiu
         const Unit *u = &g->units[i];
         if (!u->alive || u->team != TEAM_PLAYER) continue;
         if (groundOnly && u->flying) continue;
-        if (dist2(x, y, u->x, u->y) <= r2) {
+
+        float px, py;
+        predict_unit_pos(u, flight, &px, &py);
+        if (dist2(x, y, px, py) <= r2) {
             (*count)++;
             *totalHp += u->hp;
         }
@@ -203,11 +226,13 @@ static bool try_spells(GameState *g)
 
         float radius = def->spellRadius * TILE_PX;
         bool groundOnly = !def->spellAffectsAir;
+        float flight = card_spell_flight(card);   // 法術落地延遲：預判以這段時間外推
         float threshold = (card == CARD_FIREBALL) ? profile()->spellHpFb
                                                   : profile()->spellHpArr;
         int minCount   = (card == CARD_FIREBALL) ? 2 : 3;
 
-        // 以每個玩家小兵為集群中心，找覆蓋最多／血量最高的位置
+        // 以每個玩家小兵的「預測位置」為集群中心，找覆蓋最多／血量最高的位置。
+        // 落點取預測位置，讓法術命中 flight 秒後小兵實際所在處。
         float bestX = 0, bestY = 0, bestHp = 0;
         int bestCount = 0;
         for (int i = 0; i < MAX_UNITS; i++) {
@@ -215,13 +240,16 @@ static bool try_spells(GameState *g)
             if (!u->alive || u->team != TEAM_PLAYER) continue;
             if (groundOnly && u->flying) continue;
 
+            float px, py;
+            predict_unit_pos(u, flight, &px, &py);
+
             int count; float hp;
-            count_player_units(g, u->x, u->y, radius, groundOnly, &count, &hp);
+            count_player_units(g, px, py, radius, flight, groundOnly, &count, &hp);
             if (count > bestCount || (count == bestCount && hp > bestHp)) {
                 bestCount = count;
                 bestHp = hp;
-                bestX = u->x;
-                bestY = u->y;
+                bestX = px;
+                bestY = py;
             }
         }
 

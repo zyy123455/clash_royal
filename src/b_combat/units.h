@@ -62,6 +62,7 @@ typedef struct {
     float attackCooldown;   // 攻擊間隔（秒）
     float attackTimer;      // 攻擊冷卻計時
     float moveSpeed;        // 移動速度（像素/秒）
+    float vx, vy;           // 目前速度向量（像素/秒）；AI 法術預判以 flight 秒外推位置
     float radius;           // 繪製半徑
     float splashRadius;     // M5a：攻擊濺射半徑（像素）；0 = 無濺射
     float stunTimer;        // M5a：眩暈剩餘秒數（>0 時無法移動/攻擊）
