@@ -3,6 +3,7 @@
 //
 // 行為模式：
 //   1. 威脅偵測：玩家小兵逼近／入侵 AI 半場
+//      （集群聚合：多隻一起推時以 ThreatCluster 整體評估，非一次防一隻）
 //   2. 法術評估：玩家小兵群聚在法術範圍內 → 施放
 //   3. 小兵部署：
 //      - 有威脅 → 防守部署（攔截／掩護塔）
@@ -169,6 +170,58 @@ static int find_threat(const GameState *g, float *threatX, float *threatY)
     return best;
 }
 
+// --- 威脅集群 ---
+
+// 集群資訊：以主要威脅為中心，聚合附近「同樣構成威脅」的玩家小兵。
+// 用途：玩家多隻一起推時，AI 不再一次只防一隻——
+//   count／totalHp → 判斷集群厚度（偏好坦克防守卡）
+//   cx／cy         → 集群重心（決定防守路線）
+//   hasFlying      → 含飛行單位（必須選對空卡）
+typedef struct {
+    int   count;      // 集群單位數
+    float totalHp;    // 總血量
+    float cx, cy;     // 集群重心
+    bool  hasFlying;  // 是否含飛行單位
+} ThreatCluster;
+
+// 集群半徑（格）：距主要威脅單位在此範圍內的威脅小兵視為同一波推進
+#define THREAT_CLUSTER_RADIUS_TILES 3.0f
+
+// 以主要威脅單位（mainIdx）為中心收集威脅集群。
+// 成員條件：玩家方、存活、本身也是威脅（已過河或近塔）、且在集群半徑內。
+static ThreatCluster gather_threat_cluster(const GameState *g, int mainIdx)
+{
+    ThreatCluster c = { 0, 0.0f, 0.0f, 0.0f, false };
+    const Unit *main = &g->units[mainIdx];
+    float r2 = THREAT_CLUSTER_RADIUS_TILES * TILE_PX * THREAT_CLUSTER_RADIUS_TILES * TILE_PX;
+
+    for (int i = 0; i < MAX_UNITS; i++) {
+        const Unit *u = &g->units[i];
+        if (!u->alive || u->team != TEAM_PLAYER) continue;
+        if (dist2(u->x, u->y, main->x, main->y) > r2) continue;
+
+        // 成員本身也要是威脅（避免把玩家半場深處的單位算進來）
+        float tx, ty;
+        int tower = nearest_ai_tower(g, u->x, u->y, &tx, &ty);
+        if (tower < 0) continue;
+        float d = sqrtf(dist2(u->x, u->y, tx, ty));
+        bool onAiHalf = (u->y < RIVER_Y + RIVER_H);
+        bool nearTower = (d < profile()->threatRangeTiles * TILE_PX);
+        if (!onAiHalf && !nearTower) continue;
+
+        c.count++;
+        c.totalHp += u->hp;
+        c.cx += u->x;
+        c.cy += u->y;
+        if (u->flying) c.hasFlying = true;
+    }
+    if (c.count > 0) {
+        c.cx /= (float)c.count;
+        c.cy /= (float)c.count;
+    }
+    return c;
+}
+
 // --- 法術評估 ---
 
 // 法術預判：以 flight 秒外推小兵位置。
@@ -329,12 +382,12 @@ static bool try_spells_on_tower(GameState *g, bool finishOnly)
 
 // --- 小兵部署 ---
 
-// 防守選牌：有飛行威脅 → 只能選對空卡；地面威脅 → 依威脅血量挑坦克或 DPS。
-static int pick_defense_card(const GameState *g, const Unit *threat)
+// 防守選牌：集群含飛行單位 → 只能選對空卡；地面 → 依集群總血量挑坦克或 DPS。
+static int pick_defense_card(const GameState *g, const ThreatCluster *c)
 {
     int bestSlot = -1;
     float bestScore = -1.0f;
-    bool flyingThreat = threat->flying;
+    bool flyingThreat = c->hasFlying;
 
     for (int slot = 0; slot < HAND_SIZE; slot++) {
         CardType card = deck_get(&g->enemyDeck, slot);
@@ -348,9 +401,9 @@ static int pick_defense_card(const GameState *g, const Unit *threat)
             if (!def->targetsAir) continue;             // 打不到飛行 → 跳過
             score = 100.0f + (float)def->damage * def->count;
         } else {
-            // 地面：HP＋輸出；威脅很厚 → 額外偏坦
+            // 地面：HP＋輸出；集群很厚 → 額外偏坦
             score = (float)def->hp + (float)def->damage * def->count * 0.5f;
-            if (threat->hp > 1000.0f) score += (float)def->hp * 0.5f;
+            if (c->totalHp > 1000.0f) score += (float)def->hp * 0.5f;
         }
         if (score > bestScore) { bestScore = score; bestSlot = slot; }
     }
@@ -387,21 +440,23 @@ static bool try_troops(GameState *g)
     int threat = find_threat(g, &tx, &ty);
 
     if (threat >= 0) {
-        // --- 防守：攔截在「威脅→最近 AI 塔」之間 ---
+        // --- 防守：攔截在「威脅集群→最近 AI 塔」之間 ---
         const Unit *tu = &g->units[threat];
+        ThreatCluster cluster = gather_threat_cluster(g, threat);
         float towerX, towerY;
         nearest_ai_tower(g, tu->x, tu->y, &towerX, &towerY);
 
         if (tu->y > RIVER_Y + RIVER_H) {
             // 威脅還在玩家半場 → 部署在塔前（塔與河之間）預備抵禦
-            deployX = towerX;
+            // x 取集群重心：沿推進路線防守，而非死守塔中心
+            deployX = cluster.cx;
             deployY = towerY + 2.5f * TILE_PX;
         } else {
-            // 威脅已入侵 → 攔截點：威脅往塔方向 35% 處
+            // 威脅已入侵 → 攔截點：主要威脅（前鋒）往塔方向 35% 處
             deployX = tu->x + (towerX - tu->x) * 0.35f;
             deployY = tu->y + (towerY - tu->y) * 0.35f;
         }
-        bestSlot = pick_defense_card(g, tu);
+        bestSlot = pick_defense_card(g, &cluster);
     } else {
         // --- 進攻：無威脅 → 橋頭集結，優先攻玩家公主塔較弱的那一路 ---
         if (g->enemyElixir < profile()->offenseElixir) return false;   // 存聖水
