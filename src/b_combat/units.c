@@ -400,6 +400,65 @@ static void move_unit(Unit *u, float tx, float ty, float dt)
     u->y += dy / d * step;
 }
 
+// --- 單位分離（C1）---
+// 同隊小兵重疊時互相推開，避免整團完全疊在一起。
+// 規則：
+//   - 只分離「同隊」單位（敵對單位近戰貼合是正常戰鬥行為）
+//   - 建築不動、不參與分離
+//   - 暈眩／部署中的單位不移動，但會把別人推開
+//   - 推開後限縮在arena邊界內
+#define SEPARATION_PUSH 0.5f   // 重疊量中各方分攤推開的比例（兩方皆可動 → 各推 1/4）
+
+static void separate_units(Unit *units)
+{
+    for (int i = 0; i < MAX_UNITS; i++) {
+        Unit *a = &units[i];
+        if (!a->alive || a->isBuilding) continue;
+
+        for (int j = i + 1; j < MAX_UNITS; j++) {
+            Unit *b = &units[j];
+            if (!b->alive || b->isBuilding) continue;
+            if (a->team != b->team) continue;   // 只分離同隊
+
+            // 河流帶內（過橋中）不干預：避免被推離橋面
+            float riverTop = RIVER_Y, riverBot = RIVER_Y + RIVER_H;
+            if ((a->y >= riverTop && a->y <= riverBot) ||
+                (b->y >= riverTop && b->y <= riverBot)) continue;
+
+            float dx = b->x - a->x, dy = b->y - a->y;
+            float d2 = dx * dx + dy * dy;
+            float minD = a->radius + b->radius;
+            if (d2 >= minD * minD) continue;    // 未重疊
+
+            float d = sqrtf(d2);
+            if (d < 0.001f) { dx = 1.0f; dy = 0.0f; d = 1.0f; }   // 完全重疊 → 固定方向推開
+            float overlap = minD - d;
+
+            // 暈眩／部署中 → 該方不移動（份額給對方）
+            float pa = (a->stunTimer > 0.0f || a->deployTimer > 0.0f) ? 0.0f : 1.0f;
+            float pb = (b->stunTimer > 0.0f || b->deployTimer > 0.0f) ? 0.0f : 1.0f;
+            float tot = pa + pb;
+            if (tot <= 0.0f) continue;
+
+            float nx = dx / d, ny = dy / d;
+            float sa = overlap * SEPARATION_PUSH * pa / tot;
+            float sb = overlap * SEPARATION_PUSH * pb / tot;
+            a->x -= nx * sa; a->y -= ny * sa;
+            b->x += nx * sb; b->y += ny * sb;
+
+            // 限縮在 arena 邊界內
+            if (a->x < ARENA_X + UNIT_RADIUS) a->x = ARENA_X + UNIT_RADIUS;
+            if (a->x > ARENA_X + ARENA_W - UNIT_RADIUS) a->x = ARENA_X + ARENA_W - UNIT_RADIUS;
+            if (a->y < ARENA_Y + UNIT_RADIUS) a->y = ARENA_Y + UNIT_RADIUS;
+            if (a->y > ARENA_Y + ARENA_H - UNIT_RADIUS) a->y = ARENA_Y + ARENA_H - UNIT_RADIUS;
+            if (b->x < ARENA_X + UNIT_RADIUS) b->x = ARENA_X + UNIT_RADIUS;
+            if (b->x > ARENA_X + ARENA_W - UNIT_RADIUS) b->x = ARENA_X + ARENA_W - UNIT_RADIUS;
+            if (b->y < ARENA_Y + UNIT_RADIUS) b->y = ARENA_Y + UNIT_RADIUS;
+            if (b->y > ARENA_Y + ARENA_H - UNIT_RADIUS) b->y = ARENA_Y + ARENA_H - UNIT_RADIUS;
+        }
+    }
+}
+
 // --- 塔反擊：每座存活塔射擊範圍內最近敵方小兵 ---
 
 static void tower_attacks(Unit *units, struct GameState *g, float dt)
@@ -535,6 +594,9 @@ void units_update(Unit *units, struct GameState *g, float dt)
             move_unit(u, tx, ty, dt);
         }
     }
+
+    // 2b. 同隊單位分離：重疊者互相推開（C1）
+    separate_units(units);
 
     // 3. 勝負檢查（塔被拆）
     game_check_end(g);
