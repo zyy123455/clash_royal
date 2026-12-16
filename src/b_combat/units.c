@@ -154,6 +154,7 @@ int units_spawn_ex(Unit *units, CardType card, UnitTeam team,
         u->deathBombRadius = def->deathBombRadius * TILE_PX;
         u->targetType = TARGET_NONE;
         u->targetIndex = -1;
+        u->retargetTimer = 0.0f;
 
         spawned++;
     }
@@ -234,7 +235,7 @@ static bool target_pos(const Unit *u, const Unit *units,
     return false;
 }
 
-// 目標的「碰撞半徑」（計算攻擊距離用）
+// 目標「碰撞半徑」（計算攻擊距離用）
 static float target_radius(const Unit *u, const Unit *units,
                            const struct GameState *g)
 {
@@ -243,9 +244,41 @@ static float target_radius(const Unit *u, const Unit *units,
     return TOWER_W / 2.0f;   // 塔約略半徑（寬的一半）
 }
 
-// 重新索敵
+// 目前目標是否仍有效（存活、索引合法、對空限制成立）
+static bool target_valid(const Unit *u, const Unit *units,
+                         const struct GameState *g)
+{
+    if (u->targetType == TARGET_NONE) return false;
+
+    if (u->targetType == TARGET_UNIT) {
+        int ti = u->targetIndex;
+        if (ti < 0 || ti >= MAX_UNITS) return false;
+        const Unit *t = &units[ti];
+        if (!t->alive) return false;
+        // 對空限制：目標飛行但無法對空 → 失效
+        if (t->flying && !u->targetsAir) return false;
+        return true;
+    }
+
+    if (u->targetType == TARGET_TOWER) {
+        int side = enemy_side_of(u->team);
+        return tower_alive(g, side, u->targetIndex);
+    }
+    return false;
+}
+
+// 重新索敵（含黏著性：目前目標仍有效時，只有新目標明顯更近才切換，
+// 避免在兩個距離相近的目標間反覆跳換）
 static void acquire_target(Unit *u, Unit *units, const struct GameState *g)
 {
+    // 黏著性參考：目前有效小兵／建築目標的距離平方（滯後比較用）
+    float keepD2 = 1e30f;
+    bool hasKeep = false;
+    if (u->targetType == TARGET_UNIT && target_valid(u, units, g)) {
+        const Unit *kt = &units[u->targetIndex];
+        keepD2 = dist2(u->x, u->y, kt->x, kt->y);
+        hasKeep = true;
+    }
     // 只打建築（巨人／飛斧騎士／氣球）→ 最近的敵方建築（加農砲／電塔），
     // 但「建築必須比最近敵塔更近」才打建築，否則直直往敵塔推進。
     // 修正：原本無視距離鎖定最近建築，導致遠處電塔把單位吸過半個地圖。
@@ -273,10 +306,14 @@ static void acquire_target(Unit *u, Unit *units, const struct GameState *g)
         }
         // 建築引開：建築比最近敵塔更近 → 打建築；否則往敵塔
         if (bestB >= 0 && bestBD2 < towerD2) {
+            // 黏著性：目前目標仍有效且新建築未明顯更近 → 維持原目標
+            if (hasKeep && bestBD2 > keepD2 * RETARGET_SWITCH_RATIO) return;
             u->targetType = TARGET_UNIT;
             u->targetIndex = bestB;
             return;
         }
+        // 建築沒比塔近 → 不轉打建築；但目前目標仍有效就維持（避免抖動）
+        if (hasKeep) return;
         int t = nearest_tower(g, u->team, u->x, u->y);
         if (t >= 0) { u->targetType = TARGET_TOWER; u->targetIndex = t; }
         else u->targetType = TARGET_NONE;
@@ -307,18 +344,24 @@ static void acquire_target(Unit *u, Unit *units, const struct GameState *g)
 
     // 建築吸引：建築在索敵範圍內，且（無小兵 或 建築比最近小兵更近）→ 打建築
     if (buildInRange && (!unitInRange || bestBD2 < bestUnitD2)) {
+        // 黏著性：目前目標仍有效且新建築未明顯更近 → 維持原目標
+        if (hasKeep && bestBD2 > keepD2 * RETARGET_SWITCH_RATIO) return;
         u->targetType = TARGET_UNIT;
         u->targetIndex = bestB;
         return;
     }
     // 否則打最近的敵方小兵
     if (unitInRange) {
+        // 黏著性：目前目標仍有效且新目標未明顯更近 → 維持原目標
+        if (hasKeep && bestUnitD2 > keepD2 * RETARGET_SWITCH_RATIO) return;
         u->targetType = TARGET_UNIT;
         u->targetIndex = bestUnit;
         return;
     }
 
     // 無小兵／建築可打 → 往最近敵塔推進
+    // （目前目標仍有效就維持；是否放脫由 units_update 的 CHASE_RANGE 決定）
+    if (hasKeep) return;
     int t = nearest_tower(g, u->team, u->x, u->y);
     if (t >= 0) { u->targetType = TARGET_TOWER; u->targetIndex = t; }
     else u->targetType = TARGET_NONE;
@@ -557,10 +600,19 @@ void units_update(Unit *units, struct GameState *g, float dt)
             continue;
         }
 
-        // 每幀重新索敵（最近目標優先）：
-        // 修正「單位鎖定塔/建築後，無視進入索敵範圍的敵方小兵」的問題。
-        // 例：弓箭手鎖塔時，氣球飛到正旁邊卻不被攻擊。
-        acquire_target(u, units, g);
+        // 黏著性索敵（見 units.h）：
+        // - 目標失效（死亡／對空限制不符）→ 立即重新索敵
+        // - 目標仍有效 → 每 RETARGET_INTERVAL 秒才評估換目標，
+        //   且新目標需明顯更近（RETARGET_SWITCH_RATIO）才切換，避免每幀抖動
+        if (!target_valid(u, units, g)) {
+            u->retargetTimer = 0.0f;
+        } else {
+            u->retargetTimer -= dt;
+        }
+        if (u->retargetTimer <= 0.0f) {
+            acquire_target(u, units, g);
+            u->retargetTimer = RETARGET_INTERVAL;
+        }
         if (u->targetType == TARGET_NONE) continue;   // 無目標，待機
 
         // 建築吸引已由 acquire_target 依距離正確處理：
@@ -578,11 +630,21 @@ void units_update(Unit *units, struct GameState *g, float dt)
         float dist = sqrtf(dx * dx + dy * dy);
         float reach = u->attackRange + target_radius(u, units, g);
 
-        // 冷卻計時
-        u->attackTimer -= dt;
+        // 追擊距離：鎖定的小兵目標超過 CHASE_RANGE → 解除鎖定重新索敵
+        // （防止被逃跑的單位拖著走過半個地圖）
+        if (u->targetType == TARGET_UNIT && dist > CHASE_RANGE) {
+            u->targetType = TARGET_NONE;
+            u->targetIndex = -1;
+            u->retargetTimer = 0.0f;
+            continue;
+        }
 
-        if (dist <= reach) {
-            // 範圍內：攻擊，不移動
+        // 冷卻計時（夾在 0，避免長時間無法攻擊時負值累積）
+        u->attackTimer -= dt;
+        if (u->attackTimer < 0.0f) u->attackTimer = 0.0f;
+
+        if (dist <= reach + ATTACK_HYSTERESIS) {
+            // 範圍內（含邊界滯後）：攻擊，不移動
             u->vx = 0.0f;
             u->vy = 0.0f;
             if (u->attackTimer <= 0.0f) {

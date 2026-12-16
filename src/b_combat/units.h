@@ -14,6 +14,22 @@
 // 否則小兵往最近的敵方塔推進。
 #define AGGRO_RANGE (5.5f * TILE_PX)
 
+// 追擊距離（像素）：已鎖定的目標超過此距離時解除鎖定，
+// 小兵繼續往最近敵塔前進（重新索敵）。
+#define CHASE_RANGE (12.0f * TILE_PX)
+
+// 索敵鎖定優化（換目標遲滯）：
+// RETARGET_INTERVAL —— 黏著性重索敵週期（秒）：目標仍有效時，
+//   每隔此時間才評估是否換目標，避免每幀抖動。
+// RETARGET_SWITCH_RATIO —— 換目標門檻：新目標距離 < 目前目標距離 × 此比例
+//   才切換（滯後效應，防止在兩個距離相近的目標間反覆跳換）。
+#define RETARGET_INTERVAL     0.25f
+#define RETARGET_SWITCH_RATIO 0.7f
+
+// 攻擊距離邊界滯後（像素）：目標距離 ≤ reach + 此值就持續攻擊不移動，
+// 防止單位在攻擊邊緣進進退退。
+#define ATTACK_HYSTERESIS (0.15f * TILE_PX)
+
 // 小兵繪製/碰撞半徑（0.55 格）
 #define UNIT_RADIUS (0.55f * TILE_PX)
 
@@ -73,6 +89,7 @@ typedef struct {
     // 目標
     TargetType targetType;
     int targetIndex;        // TARGET_UNIT: 小兵索引；TARGET_TOWER: 塔索引
+    float retargetTimer;    // 黏著性重索敵：距下次「換目標評估」的剩餘秒數
 } Unit;
 
 // 前向宣告（避免循環引用；game.h 才含完整定義）
