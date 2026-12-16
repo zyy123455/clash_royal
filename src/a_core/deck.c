@@ -35,6 +35,20 @@ void deck_init(Deck *d)
 
 void deck_init_custom(Deck *d, const CardType *cards)
 {
+    // 驗證：必須是 8 張「不重複」的合法卡牌。
+    // 無效（NULL／越界／重複）→ 降級為預設牌組，避免壞牌組流入對局。
+    bool ok = (cards != NULL);
+    bool seen[CARD_COUNT] = { false };
+    for (int i = 0; ok && i < DECK_SIZE; i++) {
+        CardType c = cards[i];
+        if (c < 0 || c >= CARD_COUNT || seen[c]) ok = false;
+        else seen[c] = true;
+    }
+
+    if (!ok) {
+        deck_load(d, DEFAULT_DECK);
+        return;
+    }
     deck_load(d, cards);
 }
 

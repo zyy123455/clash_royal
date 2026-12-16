@@ -28,16 +28,16 @@ typedef struct {
 } AchDef;
 
 static const AchDef ACH_DEFS[ACH_COUNT] = {
-    { "First Blood",      "Win your first battle." },
-    { "Crowd Pleaser",    "Earn 3 crowns in a single battle." },
-    { "Tower Siege",      "Destroy a King Tower." },
-    { "Overtime Hero",    "Win a battle in overtime." },
-    { "Card Collector",   "Play 100 cards in total." },
-    { "Veteran",          "Fight 10 battles in total." },
-    { "Undefeated",       "Win 5 battles in total." },
-    { "Crown Hoarder",    "Earn 50 crowns in total." },
-    { "Spell Caster",     "Win a battle without losing a tower." },
-    { "Flawless",         "Win a battle with 3 crowns and no tower lost." },
+    { "首殺",        "贏得你的第一場戰鬥。" },
+    { "三冠王",      "單場戰鬥獲得 3 個皇冠。" },
+    { "破塔",        "摧毀一座國王塔。" },
+    { "加時英雄",    "在加時賽中贏得戰鬥。" },
+    { "卡牌收藏家",  "總共打出 100 張卡牌。" },
+    { "老兵",        "總共進行 10 場戰鬥。" },
+    { "不敗",        "總共贏得 5 場戰鬥。" },
+    { "皇冠收藏家",  "總共獲得 50 個皇冠。" },
+    { "法術大師",    "不失塔贏得戰鬥。" },
+    { "完美無缺",    "以 3 皇冠且未失塔贏得戰鬥。" },
 };
 
 // --- 目前存檔路徑 ---

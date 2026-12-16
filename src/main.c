@@ -63,7 +63,8 @@ typedef enum {
 #define DS_DIFF_N     AI_DIFF_COUNT
 
 // --- M5c：場景主題選擇列（與難度列同列、難度群組右側）---
-#define DS_ARENA_W    150
+// 210px：像素字型 16px 下 "Frosting Glacier"（16 字元×12px=192px）可完整置中
+#define DS_ARENA_W    210
 #define DS_ARENA_H    32
 #define DS_ARENA_GAP  12
 #define DS_ARENA_Y    558
@@ -183,7 +184,7 @@ int main(int argc, char *argv[])
     int stStage = 0;
     int stFrames = 0;   // M8: 幀計數（首幀初始化耗時長，截圖前需確認已繪製足夠幀）
 
-    InitWindow(screenWidth, screenHeight, "Candy Royale");
+    InitWindow(screenWidth, screenHeight, "糖果皇家");
     SetTargetFPS(60);
 
     // M4a: 初始化音訊系統
@@ -403,16 +404,16 @@ int main(int argc, char *argv[])
                 ClearBackground((Color){ 255, 245, 226, 255 });   // 奶油色背景
 
                 // 標題
-                const char *title = "CHOOSE YOUR DECK";
+                const char *title = "選擇你的牌組";
                 DrawText(title, (screenWidth - MeasureText(title, 44)) / 2, 52, 44,
                          (Color){ 80, 45, 25, 255 });
-                const char *sub = TextFormat("Pick 8 of %d cards - click to toggle", CARD_COUNT);
+                const char *sub = TextFormat("從 %d 張卡牌中選 8 張 - 點擊切換", CARD_COUNT);
                 DrawText(sub, (screenWidth - MeasureText(sub, 18)) / 2, 114, 18, GRAY);
 
                 // M8d：生涯統計列（標題與卡牌網格之間）
                 int dsAch = 0;
                 for (int i = 0; i < ACH_COUNT; i++) if (g_save.ach[i]) dsAch++;
-                const char *dsStats = TextFormat("Career: %d battles  %dW - %dL - %dD  |  Achievements %d/%d",
+                const char *dsStats = TextFormat("生涯：%d 場戰鬥  %d勝 - %d負 - %d和  |  成就 %d/%d",
                     g_save.battles, g_save.wins, g_save.losses, g_save.draws, dsAch, ACH_COUNT);
                 DrawText(dsStats, (screenWidth - MeasureText(dsStats, 14)) / 2, 146, 14,
                          (Color){ 140, 100, 65, 255 });
@@ -429,7 +430,7 @@ int main(int argc, char *argv[])
                     // 已選：右上角綠色打勾徽章
                     if (deckPicked[i]) {
                         float bx = r.x + r.width - 16, by = r.y + 16;
-                        DrawCircle((int)bx, (int)by, 12, (Color){ 80, 180, 80, 255 });
+                        render_px_disc((int)bx, (int)by, 12, (Color){ 80, 180, 80, 255 });
                         DrawLineEx((Vector2){ bx - 5, by }, (Vector2){ bx - 1, by + 5 }, 3, RAYWHITE);
                         DrawLineEx((Vector2){ bx - 1, by + 5 }, (Vector2){ bx + 6, by - 5 }, 3, RAYWHITE);
                     }
@@ -471,9 +472,9 @@ int main(int argc, char *argv[])
                              sel ? RAYWHITE : (Color){ 110, 75, 45, 255 });
                 }
 
-                // 選取計數（難度列右側、場景列之外）
-                const char *cnt = TextFormat("Selected: %d / %d", deckPickedCount, DECK_SIZE);
-                DrawText(cnt, 1100, 564, 18,
+                // 選取計數（START 按鈕右側空白區，避免與場景列文字重疊）
+                const char *cnt = TextFormat("已選：%d / %d", deckPickedCount, DECK_SIZE);
+                DrawText(cnt, 920, 612, 18,
                          deckPickedCount == DECK_SIZE ? (Color){ 80, 160, 80, 255 }
                                                       : (Color){ 140, 95, 60, 255 });
 
@@ -483,7 +484,7 @@ int main(int argc, char *argv[])
                 DrawRectangleRec(rb, rHover ? (Color){ 255, 170, 120, 255 }
                                             : (Color){ 245, 140, 90, 255 });
                 DrawRectangleLinesEx(rb, 3, (Color){ 255, 205, 90, 255 });
-                const char *rt = "RANDOM";
+                const char *rt = "隨機";
                 DrawText(rt, (int)(rb.x + (rb.width - MeasureText(rt, 20)) / 2),
                          (int)rb.y + 14, 20, RAYWHITE);
 
@@ -495,11 +496,11 @@ int main(int argc, char *argv[])
                                   : sHover ? (Color){ 130, 215, 130, 255 }
                                            : (Color){ 95, 185, 95, 255 });
                 DrawRectangleLinesEx(sb, 3, (Color){ 255, 205, 90, 255 });
-                const char *st = "START BATTLE";
+                const char *st = "開始戰鬥";
                 DrawText(st, (int)(sb.x + (sb.width - MeasureText(st, 20)) / 2),
                          (int)sb.y + 14, 20, RAYWHITE);
 
-                const char *hint = "Press ENTER to start once 8 cards are picked";
+                const char *hint = "選滿 8 張後按 ENTER 開始";
                 DrawText(hint, (screenWidth - MeasureText(hint, 14)) / 2, 668, 14, GRAY);
             EndDrawing();
             continue;
@@ -709,8 +710,8 @@ int main(int argc, char *argv[])
             if (game.phase == PHASE_PLAYING) render_draw_particles();
 
             // 皇冠計數（arena 右側）
-            render_draw_crowns(ARENA_X + ARENA_W + 40, 60,  game.enemy.crowns,  "ENEMY");
-            render_draw_crowns(ARENA_X + ARENA_W + 40, 480, game.player.crowns, "YOU");
+            render_draw_crowns(ARENA_X + ARENA_W + 40, 60,  game.enemy.crowns,  "敵方");
+            render_draw_crowns(ARENA_X + ARENA_W + 40, 480, game.player.crowns, "我方");
 
             // 出牌特效（擴散光環 + 名稱）
             for (int i = 0; i < MAX_EFFECTS; i++)
@@ -735,7 +736,7 @@ int main(int argc, char *argv[])
             {
                 const int LW = 160, LH = 64;
                 int lx = 140, ly = 20;
-                DrawText("ENEMY LAST PLAY", lx, ly - 18, 13, MAROON);
+                DrawText("敵方最近出牌", lx, ly - 18, 13, MAROON);
                 DrawRectangleRec((Rectangle){ (float)lx, (float)ly, LW, LH },
                     (Color){ 245, 225, 225, 255 });
                 DrawRectangleLines(lx, ly, LW, LH, MAROON);
@@ -743,7 +744,7 @@ int main(int argc, char *argv[])
                     const CardDef *ld = card_get(game.lastEnemyCard);
                     if (ld) {
                         DrawText(ld->name, lx + 10, ly + 10, 18, MAROON);
-                        DrawText(TextFormat("%d elixir", ld->elixir), lx + 10, ly + 38, 13, PURPLE);
+                        DrawText(TextFormat("%d 聖水", ld->elixir), lx + 10, ly + 38, 13, PURPLE);
                     }
                 } else {
                     DrawText("---", lx + 10, ly + 22, 18, GRAY);
@@ -783,9 +784,9 @@ int main(int argc, char *argv[])
             int secs = (int)game.timeLeft % 60;
             DrawText(TextFormat("%02d:%02d", mins, secs), 600, 5, 28, DARKGRAY);
             if (game.overtime)
-                DrawText("OVERTIME", 560, 35, 18, (Color){ 255, 120, 0, 255 });
+                DrawText("加時賽", 560, 35, 18, (Color){ 255, 120, 0, 255 });
             if (game.elixirMultiplier > 1.0f)
-                DrawText(TextFormat("x%d ELIXIR", (int)game.elixirMultiplier), 680, 35, 18, RED);
+                DrawText(TextFormat("x%d 聖水", (int)game.elixirMultiplier), 680, 35, 18, RED);
 
             // 手牌（M3d 糖果卡框）
             for (int i = 0; i < HAND_SIZE; i++)
@@ -809,8 +810,8 @@ int main(int argc, char *argv[])
                 CardType nextC = game_get_next_card(&game);
                 const CardDef *ndef = card_get(nextC);
 
-                // 「NEXT」標籤（名稱由 render_draw_card 畫在卡上方）
-                DrawText("NEXT", nx + (NEXT_W - MeasureText("NEXT", 12)) / 2, ny - 36, 12, GRAY);
+                // 「下一張」標籤（名稱由 render_draw_card 畫在卡上方）
+                DrawText("下一張", nx + (NEXT_W - MeasureText("下一張", 12)) / 2, ny - 36, 12, GRAY);
 
                 render_draw_card(nx, ny, NEXT_W, NEXT_H,
                                  nextC, ndef ? ndef->elixir : 0, true, false);
@@ -819,7 +820,7 @@ int main(int argc, char *argv[])
             // 提示文字（置中，位於戰場與手牌之間，避免與卡牌名稱重疊）
             DrawFPS(10, 10);
             {
-                const char *hint = "Select a card, then click to deploy; spells can be thrown anywhere";
+                const char *hint = "選一張卡牌，點擊部署；法術可丟到任何位置";
                 int hw = MeasureText(hint, 15);
                 DrawText(hint, (screenWidth - hw) / 2, 558, 15, GRAY);
             }
@@ -845,10 +846,10 @@ int main(int argc, char *argv[])
                 }
 
                 // --- 標題（巧克力描邊大字）---
-                const char *msg = "DRAW!";
+                const char *msg = "平手！";
                 Color col = (Color){ 255, 200, 90, 255 };
-                if (game.phase == PHASE_WIN)  { msg = "YOU WIN!";  col = (Color){ 110, 215, 110, 255 }; }
-                if (game.phase == PHASE_LOSE) { msg = "YOU LOSE!"; col = (Color){ 255, 110, 110, 255 }; }
+                if (game.phase == PHASE_WIN)  { msg = "你贏了！";  col = (Color){ 110, 215, 110, 255 }; }
+                if (game.phase == PHASE_LOSE) { msg = "你輸了！"; col = (Color){ 255, 110, 110, 255 }; }
                 int tw = MeasureText(msg, 56);
                 int tx = (screenWidth - tw) / 2, ty = py + 34;
                 for (int ox = -2; ox <= 2; ox++)
@@ -857,7 +858,7 @@ int main(int argc, char *argv[])
                 DrawText(msg, tx, ty, 56, col);
 
                 // --- 皇冠比分 ---
-                const char *score = TextFormat("Crowns   YOU %d  -  %d ENEMY",
+                const char *score = TextFormat("皇冠   我方 %d  -  %d 敵方",
                     game.player.crowns, game.enemy.crowns);
                 int sw = MeasureText(score, 24);
                 DrawText(score, (screenWidth - sw) / 2, py + 122, 24,
@@ -868,11 +869,11 @@ int main(int argc, char *argv[])
                 switch (game.endReason) {
                     case END_KING_TOWER:
                         reason = (game.phase == PHASE_WIN)
-                            ? "Enemy king tower destroyed!"
-                            : "Your king tower was destroyed!";
+                            ? "摧毀了敵方國王塔！"
+                            : "你的國王塔被摧毀了！";
                         break;
-                    case END_CROWNS: reason = "Time up - crown advantage."; break;
-                    case END_DRAW:   reason = "Time up - dead even.";       break;
+                    case END_CROWNS: reason = "時間到 - 皇冠領先。"; break;
+                    case END_DRAW:   reason = "時間到 - 平手。";       break;
                     default: break;
                 }
                 int rw = MeasureText(reason, 18);
@@ -882,7 +883,7 @@ int main(int argc, char *argv[])
                 // --- M8d：生涯統計行 ---
                 int achUnlocked = 0;
                 for (int i = 0; i < ACH_COUNT; i++) if (g_save.ach[i]) achUnlocked++;
-                const char *stats = TextFormat("Career: %d battles  |  %dW - %dL - %dD  |  %d crowns  |  Achievements %d/%d",
+                const char *stats = TextFormat("生涯：%d 場戰鬥  |  %d勝 - %d負 - %d和  |  %d 皇冠  |  成就 %d/%d",
                     g_save.battles, g_save.wins, g_save.losses, g_save.draws,
                     g_save.crownsEarned, achUnlocked, ACH_COUNT);
                 DrawText(stats, (screenWidth - MeasureText(stats, 16)) / 2, py + 186, 16,
@@ -896,7 +897,7 @@ int main(int argc, char *argv[])
                     int bx2 = (screenWidth - bw2) / 2, by2 = py + PH + 22;
                     DrawRectangle(bx2, by2, bw2, bh2, Fade((Color){ 255, 205, 90, 255 }, alpha));
                     DrawRectangleLines(bx2, by2, bw2, bh2, Fade((Color){ 120, 75, 30, 255 }, alpha));
-                    const char *hdr = "ACHIEVEMENT UNLOCKED!";
+                    const char *hdr = "成就解鎖！";
                     DrawText(hdr, bx2 + (bw2 - MeasureText(hdr, 18)) / 2, by2 + 8, 18,
                              Fade((Color){ 110, 60, 20, 255 }, alpha));
                     for (int i = 0; i < shown; i++) {
@@ -908,7 +909,7 @@ int main(int argc, char *argv[])
                 }
 
                 // --- 重新開始按鈕（糖果粉紅＋金邊；點擊或按 R）---
-                const char *rb = "RESTART  (R)";
+                const char *rb = "重新開始  (R)";
                 const int bw = 240, bh = 52;
                 const int bx = (screenWidth - bw) / 2, by = py + 208;
                 Rectangle btn = { (float)bx, (float)by, (float)bw, (float)bh };

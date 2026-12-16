@@ -138,6 +138,8 @@ int units_spawn_ex(Unit *units, CardType card, UnitTeam team,
         u->deathBombRadius = def->deathBombRadius * TILE_PX;
         u->targetType = TARGET_NONE;
         u->targetIndex = -1;
+        u->retargetTimer = 0.0f;
+        u->locked = false;
 
         spawned++;
     }
@@ -250,9 +252,19 @@ static float target_radius(const Unit *u, const Unit *units,
     return TOWER_W / 2.0f;   // 塔約略半徑（寬的一半）
 }
 
-// 重新索敵
+// 重新索敵（含黏著性：目前目標仍有效時，只有新目標明顯更近才切換，
+// 避免在兩個距離相近的目標間反覆跳換）
 static void acquire_target(Unit *u, Unit *units, const struct GameState *g)
 {
+    // 黏著性參考：目前有效小兵目標的距離平方（滯後比較用）
+    float keepD2 = 1e30f;
+    bool hasKeep = false;
+    if (u->targetType == TARGET_UNIT && target_valid(u, units, g)) {
+        const Unit *kt = &units[u->targetIndex];
+        keepD2 = dist2(u->x, u->y, kt->x, kt->y);
+        hasKeep = true;
+    }
+
     // 只打建築（巨人／飛斧騎士／氣球）→ 最近的敵方建築（加農砲／電塔），
     // 沒有建築就打最近敵塔
     if (u->buildingsOnly) {
@@ -268,10 +280,13 @@ static void acquire_target(Unit *u, Unit *units, const struct GameState *g)
             if (d2 < bestD2) { bestD2 = d2; bestB = i; }
         }
         if (bestB >= 0) {
+            // 黏著性：目前建築目標仍有效且新目標未明顯更近 → 維持原目標
+            if (hasKeep && bestD2 > keepD2 * RETARGET_SWITCH_RATIO) return;
             u->targetType = TARGET_UNIT;
             u->targetIndex = bestB;
             return;
         }
+        if (hasKeep) return;   // 目前目標仍有效 → 維持
         int t = nearest_tower(g, u->team, u->x, u->y);
         if (t >= 0) { u->targetType = TARGET_TOWER; u->targetIndex = t; }
         else u->targetType = TARGET_NONE;
@@ -293,11 +308,17 @@ static void acquire_target(Unit *u, Unit *units, const struct GameState *g)
         float d2 = dist2(u->x, u->y, t->x, t->y);
         if (d2 < bestD2) { bestD2 = d2; bestUnit = i; }
     }
+
     if (bestUnit >= 0) {
+        // 黏著性（滯後）：目前目標仍有效且新目標未明顯更近 → 維持原目標
+        if (hasKeep && bestD2 > keepD2 * RETARGET_SWITCH_RATIO) return;
         u->targetType = TARGET_UNIT;
         u->targetIndex = bestUnit;
         return;
     }
+
+    // 無新目標：目前目標仍有效 → 維持追擊（不因超出索敵圈而放棄）
+    if (hasKeep) return;
 
     // 無小兵可打 → 往最近敵塔推進
     int t = nearest_tower(g, u->team, u->x, u->y);
@@ -378,6 +399,47 @@ static void move_unit(Unit *u, float tx, float ty, float dt)
     u->y += dy / d * step;
 }
 
+// --- 同陣營碰撞推擠 ---
+// 同隊「地面」小兵兩兩檢查：距離小於半徑和時各退一半，避免完全重疊。
+// 飛行單位與建築（固定不動）參與不了推擠，直接跳過。
+static void resolve_collisions(Unit *units)
+{
+    for (int i = 0; i < MAX_UNITS; i++) {
+        Unit *a = &units[i];
+        if (!a->alive || a->flying || a->isBuilding) continue;
+        for (int j = i + 1; j < MAX_UNITS; j++) {
+            Unit *b = &units[j];
+            if (!b->alive || b->flying || b->isBuilding) continue;
+            if (a->team != b->team) continue;
+
+            float dx = b->x - a->x, dy = b->y - a->y;
+            float d2 = dx * dx + dy * dy;
+            float minD = a->radius + b->radius;
+            if (d2 >= minD * minD) continue;
+
+            // 完全重疊時給一個任意方向，避免除以零
+            float d = sqrtf(d2);
+            float nx, ny;
+            if (d < 0.0001f) { nx = 1.0f; ny = 0.0f; }
+            else { nx = dx / d; ny = dy / d; }
+
+            float push = (minD - d) * 0.5f;
+            a->x -= nx * push;  a->y -= ny * push;
+            b->x += nx * push;  b->y += ny * push;
+
+            // 夾在戰場內（預留半徑）
+            if (a->x < ARENA_X + UNIT_RADIUS) a->x = ARENA_X + UNIT_RADIUS;
+            if (a->x > ARENA_X + ARENA_W - UNIT_RADIUS) a->x = ARENA_X + ARENA_W - UNIT_RADIUS;
+            if (a->y < ARENA_Y + UNIT_RADIUS) a->y = ARENA_Y + UNIT_RADIUS;
+            if (a->y > ARENA_Y + ARENA_H - UNIT_RADIUS) a->y = ARENA_Y + ARENA_H - UNIT_RADIUS;
+            if (b->x < ARENA_X + UNIT_RADIUS) b->x = ARENA_X + UNIT_RADIUS;
+            if (b->x > ARENA_X + ARENA_W - UNIT_RADIUS) b->x = ARENA_X + ARENA_W - UNIT_RADIUS;
+            if (b->y < ARENA_Y + UNIT_RADIUS) b->y = ARENA_Y + UNIT_RADIUS;
+            if (b->y > ARENA_Y + ARENA_H - UNIT_RADIUS) b->y = ARENA_Y + ARENA_H - UNIT_RADIUS;
+        }
+    }
+}
+
 // --- 塔反擊：每座存活塔射擊範圍內最近敵方小兵 ---
 
 static void tower_attacks(Unit *units, struct GameState *g, float dt)
@@ -395,6 +457,10 @@ static void tower_attacks(Unit *units, struct GameState *g, float dt)
             float cdSet = (ti == TOWER_KING) ? KING_TOWER_CD : PRINCESS_TOWER_CD;
 
             towerCd[side][ti] -= dt;
+            if (towerCd[side][ti] < 0.0f) towerCd[side][ti] = 0.0f;   // 夾到 0，避免長期無目標時負值漂移
+
+            // 冷卻中 → 跳過本幀索敵（省下整池掃描；行為不變：索敵只在開火幀發生）
+            if (towerCd[side][ti] > 0.0f) continue;
 
             // 找範圍內最近的敵方小兵（敵方 = 非 side）
             float tx, ty;
@@ -411,7 +477,7 @@ static void tower_attacks(Unit *units, struct GameState *g, float dt)
                 if (d2 < bestD2) { bestD2 = d2; best = i; }
             }
 
-            if (best >= 0 && towerCd[side][ti] <= 0.0f) {
+            if (best >= 0) {
                 units[best].hp -= TOWER_DAMAGE;
                 if (units[best].hp <= 0.0f) units_kill(&units[best], units, g);
                 towerCd[side][ti] = cdSet;
@@ -433,9 +499,15 @@ void units_update(Unit *units, struct GameState *g, float dt)
     tower_attacks(units, g, dt);
 
     // 1b. 隱藏電塔揭曉：敵方小兵進入攻擊範圍時揭曉（之後可被鎖定／開火）
+    // 先收集隱藏建築；沒有就整段跳過（常見情況，省掉無意義的內圈檢查）
+    int hiddenIdx[MAX_UNITS];
+    int hiddenCount = 0;
     for (int i = 0; i < MAX_UNITS; i++) {
-        Unit *b = &units[i];
-        if (!b->alive || !b->isBuilding || !b->hidden) continue;
+        const Unit *b = &units[i];
+        if (b->alive && b->isBuilding && b->hidden) hiddenIdx[hiddenCount++] = i;
+    }
+    for (int k = 0; k < hiddenCount; k++) {
+        Unit *b = &units[hiddenIdx[k]];
         float r2 = b->attackRange * b->attackRange;
         for (int j = 0; j < MAX_UNITS; j++) {
             const Unit *e = &units[j];
@@ -443,6 +515,17 @@ void units_update(Unit *units, struct GameState *g, float dt)
             if (e->team == b->team) continue;
             float dx = b->x - e->x, dy = b->y - e->y;
             if (dx * dx + dy * dy <= r2) { b->hidden = false; break; }
+        }
+    }
+
+    // 1c. 鎖定標記：先全部清除，再標記「正被敵方小兵鎖定」的單位
+    // （繪製鎖定指示器用；反映本幀索敵前的鎖定狀態）
+    for (int i = 0; i < MAX_UNITS; i++) units[i].locked = false;
+    for (int i = 0; i < MAX_UNITS; i++) {
+        const Unit *u = &units[i];
+        if (!u->alive) continue;
+        if (u->targetType == TARGET_UNIT && target_valid(u, units, g)) {
+            units[u->targetIndex].locked = true;
         }
     }
 
@@ -457,9 +540,21 @@ void units_update(Unit *units, struct GameState *g, float dt)
             continue;
         }
 
-        // 目標失效 → 重新索敵
-        if (!target_valid(u, units, g)) {
+        // 建築隨時間自動扣血衰減；歸零即拆除（安全標記死亡）
+        if (u->isBuilding) {
+            u->hp -= BUILDING_DECAY_HP * dt;
+            if (u->hp <= 0.0f) {
+                units_kill(u, units, g);
+                continue;
+            }
+        }
+
+        // 目標失效 → 立即重新索敵；目標仍有效 → 週期性重索敵（黏著性評估，
+        // 只有新目標明顯更近才切換，避免抖動）
+        u->retargetTimer -= dt;
+        if (!target_valid(u, units, g) || u->retargetTimer <= 0.0f) {
             acquire_target(u, units, g);
+            u->retargetTimer = RETARGET_INTERVAL;
         }
         if (u->targetType == TARGET_NONE) continue;   // 無目標，待機
 
@@ -474,10 +569,29 @@ void units_update(Unit *units, struct GameState *g, float dt)
         float dist = sqrtf(dx * dx + dy * dy);
         float reach = u->attackRange + target_radius(u, units, g);
 
-        // 冷卻計時
-        u->attackTimer -= dt;
+        // 追擊距離：目標超出追擊範圍 → 放棄追擊，立即重新索敵
+        // （通常回落為推塔；不再空等下一幀）
+        if (u->targetType == TARGET_UNIT && dist > CHASE_RANGE) {
+            u->targetType = TARGET_NONE;
+            u->targetIndex = -1;
+            acquire_target(u, units, g);
+            if (u->targetType == TARGET_NONE) continue;
+            if (!target_pos(u, units, g, &tx, &ty)) {
+                u->targetType = TARGET_NONE;
+                continue;
+            }
+            dx = tx - u->x; dy = ty - u->y;
+            dist = sqrtf(dx * dx + dy * dy);
+            reach = u->attackRange + target_radius(u, units, g);
+        }
 
-        if (dist <= reach) {
+        // 冷卻計時（夾到 0：長期範圍外時避免負值無限漂移）
+        u->attackTimer -= dt;
+        if (u->attackTimer < 0.0f) u->attackTimer = 0.0f;
+
+        // 攻擊判定（含邊界滯後：reach + ATTACK_HYSTERESIS 內持續攻擊不移動，
+        // 防止在攻擊邊緣進進退退）
+        if (dist <= reach + ATTACK_HYSTERESIS) {
             // 範圍內：攻擊，不移動
             if (u->attackTimer <= 0.0f) {
                 perform_attack(u, units, g);
@@ -488,6 +602,9 @@ void units_update(Unit *units, struct GameState *g, float dt)
             move_unit(u, tx, ty, dt);
         }
     }
+
+    // 2b. 同陣營碰撞推擠（避免地面小兵完全重疊）
+    resolve_collisions(units);
 
     // 3. 勝負檢查（塔被拆）
     game_check_end(g);

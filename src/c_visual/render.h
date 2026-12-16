@@ -12,6 +12,31 @@
 #include "game.h"   // M6c：render_draw_fx 需要 GameState（單向依賴：只讀）
 #include "arena.h"  // M5c：ArenaTheme
 
+// --- 像素字型轉導 ---
+// 所有 DrawText/MeasureText 呼叫自動改用內建像素字型＋8 方向黑描邊
+// （包裝函式內部使用 DrawTextEx/MeasureTextEx，不會遞迴）。
+#define DrawText render_draw_text_pretty
+#define MeasureText render_measure_text_pretty
+
+// 像素字型繪製／量測包裝（實作於 render.c）
+void render_draw_text_pretty(const char *txt, int x, int y, int fontSize, Color tint);
+int render_measure_text_pretty(const char *txt, int fontSize);
+
+// --- 低解析度像素管線轉導 ---
+// BeginDrawing/EndDrawing 自動改用「640×360 內建渲染Texture＋FILTER_NEAREST
+// 整數 2× 放大」管線，產生復古像素風（所有幾何圖形皆無反鋸齒鋸齒感）。
+// 世界座標維持 1:1（滑鼠部署不受影響）；管線內部以 0.5 縮放相機繪製。
+#define BeginDrawing render_begin_drawing
+#define EndDrawing render_end_drawing
+
+// 低解析度管線包裝（實作於 render.c）
+void render_begin_drawing(void);
+void render_end_drawing(void);
+
+// 像素圓盤／圓環（硬邊、無反鋸齒；供 main.c 等模組共用）
+void render_px_disc(int cx, int cy, int r, Color c);
+void render_px_ring(int cx, int cy, int r, Color c);
+
 // 戰場：依主題繪製（糖果草原 / 糖霜冰川）
 void render_draw_arena(ArenaTheme theme);
 

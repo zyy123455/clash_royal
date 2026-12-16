@@ -83,8 +83,25 @@ void game_update(GameState *g, float dt)
             g->endReason = END_CROWNS;
             audio_play_sfx(SFX_LOSE);  // M4b: 失敗音效
         } else {
-            g->phase = PHASE_DRAW; g->winnerSide = -1;
-            g->endReason = END_DRAW;
+            // 皇冠平手 → 比雙方剩餘塔血量（加時賽平手判定；
+            // 正規時間平手會進入加時，故走到這裡＝加時結束）
+            float pHP = 0.0f, eHP = 0.0f;
+            for (int i = 0; i < TOWERS_PER_SIDE; i++) {
+                pHP += g->player.tower[i].hp;
+                eHP += g->enemy.tower[i].hp;
+            }
+            if (pHP > eHP) {
+                g->phase = PHASE_WIN;  g->winnerSide = 0;
+                g->endReason = END_CROWNS;
+                audio_play_sfx(SFX_WIN);
+            } else if (eHP > pHP) {
+                g->phase = PHASE_LOSE; g->winnerSide = 1;
+                g->endReason = END_CROWNS;
+                audio_play_sfx(SFX_LOSE);
+            } else {
+                g->phase = PHASE_DRAW; g->winnerSide = -1;
+                g->endReason = END_DRAW;
+            }
         }
         return;
     }
@@ -254,9 +271,28 @@ bool game_can_deploy(const GameState *g, float x, float y)
     return game_can_deploy_side(g, 0, x, y);
 }
 
+// 塔佔地阻擋：站在塔腳（2.5×2 格）上不可部署小兵／建築。
+// 已摧毀的塔不擋格（地板解放，與「破塔解鎖半場」規則一致）。
+static bool tower_blocks_deploy(const GameState *g, float x, float y)
+{
+    for (int side = 0; side < 2; side++) {
+        const TowerSide *s = (side == 0) ? &g->player : &g->enemy;
+        for (int i = 0; i < TOWERS_PER_SIDE; i++) {
+            if (s->tower[i].destroyed) continue;
+            float tx, ty;
+            arena_tower_center(side, i, &tx, &ty);
+            if (x >= tx - TOWER_W / 2.0f && x <= tx + TOWER_W / 2.0f &&
+                y >= ty - TOWER_H / 2.0f && y <= ty + TOWER_H / 2.0f)
+                return true;
+        }
+    }
+    return false;
+}
+
 bool game_can_deploy_side(const GameState *g, int side, float x, float y)
 {
     if (!arena_in_bounds(x, y)) return false;
+    if (tower_blocks_deploy(g, x, y)) return false;
 
     float midX = ARENA_X + ARENA_W / 2.0f;
 
@@ -299,5 +335,19 @@ void game_check_end(GameState *g)
         g->endReason = END_KING_TOWER;
         audio_play_sfx(SFX_LOSE);  // M4b: 失敗音效
         return;
+    }
+
+    // 加時賽突然死亡：先摧毀任何一座塔的一端即獲勝。
+    // （進入加時時雙方皇冠必平手，故皇冠差異＝加時中剛破塔）
+    if (g->overtime && g->player.crowns != g->enemy.crowns) {
+        if (g->player.crowns > g->enemy.crowns) {
+            g->phase = PHASE_WIN;  g->winnerSide = 0;
+            g->endReason = END_CROWNS;
+            audio_play_sfx(SFX_WIN);  // M4b: 勝利音效
+        } else {
+            g->phase = PHASE_LOSE; g->winnerSide = 1;
+            g->endReason = END_CROWNS;
+            audio_play_sfx(SFX_LOSE);  // M4b: 失敗音效
+        }
     }
 }

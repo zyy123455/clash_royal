@@ -60,6 +60,9 @@ bool arena_is_own_half(float x, float y);
 // 判斷座標是否在戰場內
 bool arena_in_bounds(float x, float y);
 
+// 判斷座標是否落在任何塔的佔地範圍內（雙邊 6 座塔；部署阻擋用）
+bool arena_on_tower(float x, float y);
+
 // 取得某側某塔的「中心座標」。
 // side: 0=我方(下) 1=敵方(上)；idx: TOWER_PRINCESS_L / TOWER_PRINCESS_R / TOWER_KING
 void arena_tower_center(int side, int idx, float *cx, float *cy);
