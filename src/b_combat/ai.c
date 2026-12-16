@@ -268,6 +268,65 @@ static bool try_spells(GameState *g)
     return false;
 }
 
+// --- 法術打塔 ---
+
+// 用「傷害法術」攻擊玩家塔（法術對塔傷害＝spellDamageTower，0 則用 spellDamage）。
+// 兩種目標：
+//   收頭（finishOnly=true）：塔血量 ≤ 法術對塔傷害 → 可直接擊殺拿皇冠。
+//   壓血（finishOnly=false）：塔血量 ≤ 40% 上限 → 壓低受損的塔。
+// 收頭優先級最高（皇冠價值 > 防守），有威脅也照丟。
+// 壓血屬「閒置行為」：有威脅或聖水不足（未達進攻門檻）時不施放，避免荒廢防守與進攻。
+// 塔不會移動 → 直接瞄準塔中心，不需預判。
+static bool try_spells_on_tower(GameState *g, bool finishOnly)
+{
+    if (!finishOnly) {
+        // 壓血：有威脅 → 不施放（防守優先）
+        float dummyX, dummyY;
+        if (find_threat(g, &dummyX, &dummyY) >= 0) return false;
+        // 壓血：聖水未達進攻門檻 → 保留聖水（防守／進攻優先）
+        if (g->enemyElixir < profile()->offenseElixir) return false;
+    }
+
+    for (int slot = 0; slot < HAND_SIZE; slot++) {
+        CardType card = deck_get(&g->enemyDeck, slot);
+        const CardDef *def = card_get(card);
+        if (!def || def->category != CARD_SPELL) continue;
+        if (def->spawnCard != CARD_COUNT) continue;   // 生成型法術（哥布林滾桶）另由 try_offense_barrel 處理
+        if (g->enemyElixir < (float)def->elixir) continue;
+
+        // 法術對塔傷害（spellDamageTower；0 = 與 spellDamage 相同）
+        int towerDmg = (def->spellDamageTower > 0) ? def->spellDamageTower
+                                                   : def->spellDamage;
+        if (towerDmg <= 0) continue;
+
+        // 找最佳塔目標：收頭優先（2），其次壓血（1）；同級取血量最低（最接近擊殺）
+        int bestTower = -1;
+        int bestPriority = 0;
+        float bestHp = 1e30f;
+        for (int i = 0; i < TOWERS_PER_SIDE; i++) {
+            if (g->player.tower[i].destroyed) continue;
+            float hp = g->player.tower[i].hp;
+            float maxHp = (i == TOWER_KING) ? KING_TOWER_HP : PRINCESS_TOWER_HP;
+
+            int priority = 0;
+            if (hp <= (float)towerDmg) priority = 2;                       // 可收頭
+            else if (!finishOnly && hp <= maxHp * 0.40f) priority = 1;     // 可壓血
+            if (priority == 0) continue;
+
+            if (priority > bestPriority ||
+                (priority == bestPriority && hp < bestHp)) {
+                bestTower = i; bestPriority = priority; bestHp = hp;
+            }
+        }
+        if (bestTower < 0) continue;
+
+        float tx, ty;
+        arena_tower_center(0, bestTower, &tx, &ty);
+        if (game_play_card_side(g, 1, slot, tx, ty)) return true;
+    }
+    return false;
+}
+
 // --- 小兵部署 ---
 
 // 防守選牌：有飛行威脅 → 只能選對空卡；地面威脅 → 依威脅血量挑坦克或 DPS。
@@ -458,9 +517,11 @@ void ai_update(GameState *g, float dt)
     const AiProfile *p = profile();
     thinkTimer = rnd_range(p->thinkMin, p->thinkMax);
 
-    // 決策順序：Easy 失誤（分心）→ 法術 → 小兵 → 進攻生成法術
+    // 決策順序：Easy 失誤（分心）→ 法術收頭 → 法術防守 → 小兵 → 法術壓血 → 進攻生成法術
     if (try_mistake(g)) return;
+    if (try_spells_on_tower(g, true)) return;    // 收頭：皇冠價值最高，優先於一切
     if (try_spells(g)) return;
     if (try_troops(g)) return;
+    if (try_spells_on_tower(g, false)) return;   // 壓血：僅在 AI 閒置（無法防守／進攻）時
     try_offense_barrel(g);
 }
