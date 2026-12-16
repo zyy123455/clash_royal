@@ -26,6 +26,8 @@ static int g_pass = 0, g_fail = 0;
 // 產生一個乾淨的遊戲狀態
 static void fresh_game(GameState *g)
 {
+    ai_seed_fixed();          // 鎖定 AI 種子 → headless 測試可重現
+    units_set_deploy_delay(false);  // 邏輯測試：小兵立即行動（部署延遲另有專測）
     game_init(g);
 }
 
@@ -75,13 +77,14 @@ static void test_elixir(void)
     GameState g;
     fresh_game(&g);
     game_update(&g, 1.0f);
-    CHECK(fabsf(g.elixir - 5.7f) < 0.01f, "elixir +0.7/s at 1x");
+    // 真實皇室戰爭速率：1x = 1 滴／2.8 秒 ≈ 0.357/秒
+    CHECK(fabsf(g.elixir - (5.0f + 1.0f / 2.8f)) < 0.01f, "elixir +1/2.8s at 1x");
     CHECK(g.elixirMultiplier == 1.0f, "multiplier 1x early");
 
     g.timeLeft = 59.0f;   // 最後 60 秒 → 2x
     game_update(&g, 1.0f);
     CHECK(g.elixirMultiplier == 2.0f, "multiplier 2x in last minute");
-    CHECK(fabsf(g.elixir - 7.1f) < 0.01f, "elixir +1.4/s at 2x");
+    CHECK(fabsf(g.elixir - (5.0f + 1.0f / 2.8f + 2.0f / 2.8f)) < 0.01f, "elixir +2/2.8s at 2x");
 
     // 上限 10
     g.elixir = 9.9f;
@@ -134,6 +137,40 @@ static void test_deploy_zone(void)
     CHECK(!game_can_deploy(&g, 700.0f, 150.0f), "right side still locked");
 }
 
+// --- 5b. 國王塔禁放區（符合皇室戰爭：兩塔倒了也不能貼著國王塔放）---
+static void test_king_no_deploy(void)
+{
+    printf("[test_king_no_deploy]\n");
+    GameState g;
+    fresh_game(&g);
+    g.elixir = 10.0f;
+
+    // 摧毀 BOTH 敵方公主塔 → 整個敵方半場擴張，但國王塔近身仍禁放
+    tower_apply_damage(&g.enemy, TOWER_PRINCESS_L, 99999.0f, &g.player);
+    tower_apply_damage(&g.enemy, TOWER_PRINCESS_R, 99999.0f, &g.player);
+
+    // 敵方國王塔中心 = (640, 80)，禁放半徑 = 48px
+    CHECK(!game_can_deploy(&g, 640.0f,  80.0f), "blocked: on enemy king tower");
+    CHECK(!game_can_deploy(&g, 640.0f, 110.0f), "blocked: within king no-deploy radius (below)");
+    CHECK(!game_can_deploy(&g, 600.0f,  80.0f), "blocked: within king no-deploy radius (left)");
+    CHECK(!game_can_deploy(&g, 680.0f,  80.0f), "blocked: within king no-deploy radius (right)");
+
+    // 半徑外（距離 > 48px）→ 敵方半場可部署
+    CHECK(game_can_deploy(&g, 640.0f, 160.0f), "allowed: outside king no-deploy radius");
+    CHECK(game_can_deploy(&g, 560.0f,  80.0f), "allowed: left of king, outside radius");
+
+    // 對稱：AI 摧毀我方公主塔後，也不能貼著我方國王塔
+    GameState g2;
+    fresh_game(&g2);
+    g2.elixir = 10.0f;
+    tower_apply_damage(&g2.player, TOWER_PRINCESS_L, 99999.0f, &g2.enemy);
+    tower_apply_damage(&g2.player, TOWER_PRINCESS_R, 99999.0f, &g2.enemy);
+    // 我方國王塔中心 = (640, 512)
+    CHECK(!game_can_deploy_side(&g2, 1, 640.0f, 512.0f), "AI blocked: on player king tower");
+    CHECK(!game_can_deploy_side(&g2, 1, 640.0f, 480.0f), "AI blocked: within player king radius");
+    CHECK(game_can_deploy_side(&g2, 1, 640.0f, 440.0f), "AI allowed: outside player king radius");
+}
+
 // --- 6. 法術：全場可丟、打塔、對空限制 ---
 static void test_spells(void)
 {
@@ -147,6 +184,9 @@ static void test_spells(void)
     arena_tower_center(1, TOWER_PRINCESS_L, &tx, &ty);   // 敵左塔 (568,144)
     bool ok = game_play_card(&g, 0, tx, ty);
     CHECK(ok, "fireball anywhere in bounds");
+    CHECK(g.enemy.tower[TOWER_PRINCESS_L].hp == PRINCESS_TOWER_HP,
+          "fireball damage delayed (pending spell, not instant)");
+    game_update_spells(&g, 1.0f);   // 落地結算
     CHECK(g.enemy.tower[TOWER_PRINCESS_L].hp == PRINCESS_TOWER_HP - 207.0f,
           "fireball damages tower 207 (spellDamageTower)");
 
@@ -157,6 +197,7 @@ static void test_spells(void)
     units_spawn(g2.units, CARD_BABY_DRAGON, TEAM_ENEMY, 640.0f, 150.0f);
     g2.playerDeck.hand[0] = CARD_FIREBALL;
     game_play_card(&g2, 0, 640.0f, 150.0f);
+    game_update_spells(&g2, 1.0f);   // 落地結算
     int aliveAfterFireball = 0;
     for (int i = 0; i < MAX_UNITS; i++) if (g2.units[i].alive) aliveAfterFireball++;
     CHECK(aliveAfterFireball == 1 && g2.units[0].hp == 1152.0f,
@@ -168,6 +209,7 @@ static void test_spells(void)
     units_spawn(g3.units, CARD_BABY_DRAGON, TEAM_ENEMY, 640.0f, 150.0f);
     g3.playerDeck.hand[0] = CARD_ARROWS;
     game_play_card(&g3, 0, 640.0f, 150.0f);
+    game_update_spells(&g3, 1.1f);   // 落地結算
     int aliveAfterArrows = 0;
     for (int i = 0; i < MAX_UNITS; i++) if (g3.units[i].alive) aliveAfterArrows++;
     CHECK(aliveAfterArrows == 1 && g3.units[0].hp == 1152.0f - 122.0f,
@@ -276,6 +318,116 @@ static void test_time_up(void)
     CHECK(g2.phase == PHASE_PLAYING, "draw at 3min = overtime, not end");
     CHECK(g2.overtime, "overtime flag set");
     CHECK(fabsf(g2.timeLeft - 120.0f) < 0.01f, "overtime = 2 minutes");
+}
+
+// ============================================================
+// 規則修正測試（A 部署延遲／B 加時 sudden-death／C Tiebreaker）
+// ============================================================
+
+// --- A. 部署延遲：放卡後約 1 秒不能移動／攻擊（但可被攻擊）---
+static void test_deploy_delay(void)
+{
+    printf("[test_deploy_delay]\n");
+    GameState g;
+    fresh_game(&g);
+    units_set_deploy_delay(true);   // 本測試明確開啟
+
+    // 騎士在 (600,430)：延遲結束後會朝左橋移動（x 減少）
+    units_spawn(g.units, CARD_KNIGHT, TEAM_PLAYER, 600.0f, 430.0f);
+    float x0 = g.units[0].x;
+    CHECK(fabsf(g.units[0].deployTimer - DEPLOY_DELAY) < 0.01f, "deployTimer set to 1.0s");
+
+    // 延遲期間（1.0s 尚未耗盡）：不移動
+    units_update(g.units, &g, 0.5f);
+    units_update(g.units, &g, 0.5f);   // deployTimer 1.0 → 0.0
+    CHECK(g.units[0].x == x0, "no movement during deploy delay");
+
+    // 延遲結束：開始移動
+    units_update(g.units, &g, 0.1f);
+    CHECK(g.units[0].x < x0, "moves after deploy delay expires");
+
+    // 多隻交錯生成：每隻 +0.1s
+    GameState g2;
+    fresh_game(&g2);
+    units_set_deploy_delay(true);
+    int n = units_spawn(g2.units, CARD_SKELETONS, TEAM_PLAYER, 640.0f, 430.0f);
+    CHECK(n == 3, "skeletons spawn 3 units");
+    CHECK(fabsf(g2.units[0].deployTimer - DEPLOY_DELAY) < 0.01f, "unit0 delay 1.0s");
+    CHECK(fabsf(g2.units[1].deployTimer - (DEPLOY_DELAY + DEPLOY_STAGGER)) < 0.01f, "unit1 delay 1.1s");
+    CHECK(fabsf(g2.units[2].deployTimer - (DEPLOY_DELAY + 2 * DEPLOY_STAGGER)) < 0.01f, "unit2 delay 1.2s");
+
+    units_set_deploy_delay(false);   // 還原測試預設（關閉）
+}
+
+// --- B. 加時 sudden-death：第一座塔被拆（皇冠領先）即獲勝 ---
+static void test_overtime_sudden_death(void)
+{
+    printf("[test_overtime_sudden_death]\n");
+
+    // 加時中、時間尚多：玩家拆塔 → 皇冠 1-0 → 立即勝利（不必等時間到）
+    GameState g;
+    fresh_game(&g);
+    g.overtime = true;
+    g.timeLeft = 60.0f;
+    tower_apply_damage(&g.enemy, TOWER_PRINCESS_L, PRINCESS_TOWER_HP + 1.0f, &g.player);
+    game_update(&g, 0.1f);   // units_update 尾端會呼叫 game_check_end
+    CHECK(g.player.crowns == 1, "crown awarded for princess tower");
+    CHECK(g.phase == PHASE_WIN, "OT first crown = instant win");
+    CHECK(g.endReason == END_CROWNS, "end reason = crowns");
+    CHECK(g.timeLeft > 0.0f, "match ends before time runs out");
+
+    // 雙方同幀各拆一座 → 皇冠相等 → 加時繼續
+    GameState g2;
+    fresh_game(&g2);
+    g2.overtime = true;
+    g2.timeLeft = 60.0f;
+    g2.player.crowns = 1;
+    g2.enemy.crowns = 1;
+    game_update(&g2, 0.1f);
+    CHECK(g2.phase == PHASE_PLAYING, "equal crowns in OT = continue");
+}
+
+// --- C. Tiebreaker：加時結束仍平手 → 比最低血量塔（低者敗）---
+static void test_tiebreaker(void)
+{
+    printf("[test_tiebreaker]\n");
+
+    // 玩家最低血塔較低 → 玩家輸
+    GameState g;
+    fresh_game(&g);
+    g.overtime = true;
+    g.timeLeft = 0.01f;          // 加時即將結束
+    g.player.crowns = 1;
+    g.enemy.crowns = 1;
+    g.player.tower[TOWER_PRINCESS_L].hp = 100.0f;   // 玩家最低塔 100
+    g.enemy.tower[TOWER_PRINCESS_L].hp  = 500.0f;   // 敵方最低塔 500
+    game_update(&g, 0.1f);
+    CHECK(g.phase == PHASE_LOSE, "lower-HP tower loses (player)");
+    CHECK(g.endReason == END_TIEBREAKER, "end reason = tiebreaker");
+
+    // 敵方最低血塔較低 → 敵方輸（玩家勝）
+    GameState g2;
+    fresh_game(&g2);
+    g2.overtime = true;
+    g2.timeLeft = 0.01f;
+    g2.player.crowns = 1;
+    g2.enemy.crowns = 1;
+    g2.player.tower[TOWER_PRINCESS_L].hp = 500.0f;
+    g2.enemy.tower[TOWER_PRINCESS_L].hp  = 100.0f;
+    game_update(&g2, 0.1f);
+    CHECK(g2.phase == PHASE_WIN, "lower-HP tower loses (enemy)");
+    CHECK(g2.endReason == END_TIEBREAKER, "end reason = tiebreaker");
+
+    // 雙方最低血塔完全相同 → 平手
+    GameState g3;
+    fresh_game(&g3);
+    g3.overtime = true;
+    g3.timeLeft = 0.01f;
+    g3.player.crowns = 1;
+    g3.enemy.crowns = 1;
+    game_update(&g3, 0.1f);   // 所有塔皆滿血、相同
+    CHECK(g3.phase == PHASE_DRAW, "identical lowest HP = draw");
+    CHECK(g3.endReason == END_DRAW, "end reason = draw");
 }
 
 // ============================================================
@@ -435,6 +587,10 @@ static void test_rocket(void)
     units_spawn(g.units, CARD_BABY_DRAGON, TEAM_ENEMY, 640.0f, 250.0f);   // 飛行（1152hp）
     bool ok = game_play_card(&g, 0, 640.0f, 250.0f);
     CHECK(ok, "rocket cast");
+    int aliveMid = 0;
+    for (int i = 0; i < MAX_UNITS; i++) if (g.units[i].alive) aliveMid++;
+    CHECK(aliveMid == 1, "rocket damage delayed (pending spell)");
+    game_update_spells(&g, 1.5f);   // 落地結算
     int alive = 0;
     for (int i = 0; i < MAX_UNITS; i++) if (g.units[i].alive) alive++;
     CHECK(alive == 0, "rocket kills air units (1484 > 1152)");
@@ -662,15 +818,16 @@ static void test_ai_first_action(void)
 static void test_ai_elixir_in_game(void)
 {
     printf("[test_ai_elixir_in_game]\n");
-    // HARD：0.5s 內敵方 +0.7*1.15*0.5 = 0.4025，玩家 +0.35
+    // 基礎速率 1/2.8 滴/秒；HARD 敵方 ×1.15
+    const float base = 1.0f / 2.8f;
     ai_set_difficulty(AI_DIFF_HARD);
     GameState g;
     fresh_game(&g);
     g.elixir = 0.0f;
     g.enemyElixir = 0.0f;
     game_update(&g, 0.5f);   // HARD 首延遲 1.0s → AI 不會行動，不耗水
-    CHECK(fabsf(g.elixir - 0.35f) < 0.001f, "player elixir unchanged rate");
-    CHECK(fabsf(g.enemyElixir - 0.4025f) < 0.001f, "hard enemy elixir +15%");
+    CHECK(fabsf(g.elixir - base * 0.5f) < 0.001f, "player elixir unchanged rate");
+    CHECK(fabsf(g.enemyElixir - base * 1.15f * 0.5f) < 0.001f, "hard enemy elixir +15%");
 
     // EASY：雙方速率相同
     ai_set_difficulty(AI_DIFF_EASY);
@@ -914,6 +1071,61 @@ static void test_balloon_targets_cannon(void)
     CHECK(g.units[balloon].targetIndex == cannon, "balloon targets the cannon specifically");
 }
 
+// --- 修正：相鄰敵方小兵優先於較遠建築（建築吸引不再蓋過更近的敵兵）---
+static void test_adjacent_unit_over_building(void)
+{
+    printf("[test_adjacent_unit_over_building]\n");
+    GameState g;
+    fresh_game(&g);
+    // 玩家騎士 (640,400)；敵方小兵(深藍)很近 (640,410)=10px；
+    // 敵方加農砲較遠 (640,460)=60px，仍在索敵範圍(88px)內。
+    // 騎士應先打更近的敵方小兵，而非被較遠建築搶走。
+    units_spawn(g.units, CARD_KNIGHT, TEAM_PLAYER, 640.0f, 400.0f);
+    units_spawn(g.units, CARD_MUSKETEER, TEAM_ENEMY, 640.0f, 410.0f);
+    units_spawn(g.units, CARD_CANNON, TEAM_ENEMY, 640.0f, 460.0f);
+    int knight   = find_unit(g.units, CARD_KNIGHT, TEAM_PLAYER);
+    int musketeer = find_unit(g.units, CARD_MUSKETEER, TEAM_ENEMY);
+    int cannon   = find_unit(g.units, CARD_CANNON, TEAM_ENEMY);
+    units_update(g.units, &g, 0.1f);
+    CHECK(g.units[knight].targetType == TARGET_UNIT, "knight targets a unit when one is adjacent");
+    CHECK(g.units[knight].targetIndex == musketeer, "knight targets the nearer enemy unit, not the farther building");
+    CHECK(g.units[knight].targetIndex != cannon, "knight does NOT switch to the farther building");
+}
+
+// --- 修正：只打建築單位「不被遠處建築吸引」（建築必須比最近敵塔更近才打）---
+// 重現 bug：巨人（只打建築）靠近敵塔，敵方加農砲卻放在很遠的我方半場。
+// 最近敵塔(≈91px) < 加農砲(250px) → 巨人應直直往敵塔，不被遠處加農砲吸走。
+static void test_distant_building_ignored_giant(void)
+{
+    printf("[test_distant_building_ignored_giant]\n");
+    GameState g;
+    fresh_game(&g);
+    units_spawn(g.units, CARD_GIANT,  TEAM_PLAYER, 640.0f, 200.0f);  // 靠近敵方半場、近敵塔
+    units_spawn(g.units, CARD_CANNON, TEAM_ENEMY,  640.0f, 450.0f);  // 加農砲在很遠的我方半場
+    int giant  = find_unit(g.units, CARD_GIANT,  TEAM_PLAYER);
+    int cannon = find_unit(g.units, CARD_CANNON, TEAM_ENEMY);
+    units_update(g.units, &g, 0.1f);
+    CHECK(g.units[giant].targetType == TARGET_TOWER, "giant ignores distant building, targets tower");
+    CHECK(g.units[giant].targetIndex != cannon, "giant does NOT target the distant cannon");
+}
+
+// --- 修正：飛行＋只打建築（氣球）同樣不被遠處建築吸引 ---
+// 氣球（TEAM_ENEMY）靠近我方塔，我方加農砲放在很遠的敵方半場。
+// 最近我方塔(≈99px) < 加農砲(230px) → 氣球應直直往我方塔。
+static void test_distant_building_ignored_balloon(void)
+{
+    printf("[test_distant_building_ignored_balloon]\n");
+    GameState g;
+    fresh_game(&g);
+    units_spawn(g.units, CARD_BALLOON, TEAM_ENEMY,  640.0f, 380.0f);  // 飛行、靠近我方塔
+    units_spawn(g.units, CARD_CANNON,  TEAM_PLAYER, 640.0f, 150.0f);  // 加農砲在很遠的敵方半場
+    int balloon = find_unit(g.units, CARD_BALLOON, TEAM_ENEMY);
+    int cannon  = find_unit(g.units, CARD_CANNON,  TEAM_PLAYER);
+    units_update(g.units, &g, 0.1f);
+    CHECK(g.units[balloon].targetType == TARGET_TOWER, "balloon ignores distant building, targets tower");
+    CHECK(g.units[balloon].targetIndex != cannon, "balloon does NOT target the distant cannon");
+}
+
 int main(void)
 {
     printf("=== Candy Royale headless regression tests ===\n");
@@ -922,6 +1134,7 @@ int main(void)
     test_elixir();
     test_play_card();
     test_deploy_zone();
+    test_king_no_deploy();
     test_spells();
     test_spawn();
     test_giant_buildings_only();
@@ -930,6 +1143,9 @@ int main(void)
     test_king_activation();
     test_king_destroy_win();
     test_time_up();
+    test_deploy_delay();
+    test_overtime_sudden_death();
+    test_tiebreaker();
     test_new_cards();
     test_splash();
     test_splash_air_limit();
@@ -950,6 +1166,9 @@ int main(void)
     test_building_air_attracted();
     test_tesla_attraction();
     test_balloon_targets_cannon();
+    test_adjacent_unit_over_building();
+    test_distant_building_ignored_giant();
+    test_distant_building_ignored_balloon();
     printf("=== %d passed, %d failed ===\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

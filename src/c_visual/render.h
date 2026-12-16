@@ -50,6 +50,8 @@ void render_spawn_arrows(float x, float y, float radius);
 void render_spawn_zap(float x, float y, float radius);
 // M5a：方糖火箭（白色糖粒爆炸＋粉紅環）
 void render_spawn_rocket(float x, float y, float radius);
+// 火箭發射特效：從發射點飛向目標、抵達後爆炸（發射口有煙環）
+void render_launch_rocket(float fromX, float fromY, float toX, float toY, float radius);
 // 勝利彩帶（糖果色紙屑，由上方飄落）
 void render_spawn_confetti(float x, float y, int n);
 

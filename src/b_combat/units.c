@@ -12,6 +12,14 @@
 // 塔攻擊冷卻計時（每側每塔一個；units_init 時重置）
 static float towerCd[2][TOWERS_PER_SIDE] = {0};
 
+// 部署延遲開關（預設開）。headless 邏輯測試關掉，讓小兵立即行動。
+static bool g_deployDelayEnabled = true;
+
+void units_set_deploy_delay(bool enabled)
+{
+    g_deployDelayEnabled = enabled;
+}
+
 // --- 小工具 ---
 
 static float dist2(float ax, float ay, float bx, float by)
@@ -47,6 +55,10 @@ void units_kill(Unit *u, Unit *units, struct GameState *g)
     u->alive = false;
     u->targetType = TARGET_NONE;
     audio_play_sfx(SFX_UNIT_DEATH);
+
+    // 一般單位死亡：陣營色糖果爆米花（氣球另有爆裂特效，不重複）
+    if (u->deathBombDamage <= 0.0f)
+        fx_push(g, FX_DEATH, (int)u->team, u->x, u->y, u->x, u->y, 0.40f);
 
     // 氣球死亡爆裂：對範圍內敵方單位造成範圍傷害（可連鎖引爆其他氣球）
     if (u->deathBombDamage > 0.0f) {
@@ -134,6 +146,8 @@ int units_spawn_ex(Unit *units, CardType card, UnitTeam team,
         u->radius = UNIT_RADIUS;
         u->splashRadius = def->splashRadius * TILE_PX;   // M5a：濺射半徑
         u->stunTimer = 0.0f;
+        // 部署延遲（多隻交錯）；測試模式可關掉
+        u->deployTimer = g_deployDelayEnabled ? DEPLOY_DELAY + i * DEPLOY_STAGGER : 0.0f;
         u->deathBombDamage = (float)def->deathBombDamage;
         u->deathBombRadius = def->deathBombRadius * TILE_PX;
         u->targetType = TARGET_NONE;
@@ -184,29 +198,6 @@ static void unit_waypoint(const Unit *u, float tx, float ty,
 
 // --- 索敵 ---
 
-// 目前目標是否仍有效
-static bool target_valid(const Unit *u, const Unit *units,
-                         const struct GameState *g)
-{
-    if (u->targetType == TARGET_NONE) return false;
-
-    if (u->targetType == TARGET_UNIT) {
-        int ti = u->targetIndex;
-        if (ti < 0 || ti >= MAX_UNITS) return false;
-        const Unit *t = &units[ti];
-        if (!t->alive) return false;
-        // 對空限制：不能打飛行的目標
-        if (t->flying && !u->targetsAir) return false;
-        return true;
-    }
-
-    if (u->targetType == TARGET_TOWER) {
-        int side = enemy_side_of(u->team);
-        return tower_alive(g, side, u->targetIndex);
-    }
-    return false;
-}
-
 // 找最近的存活敵方塔索引；無存活塔回傳 -1
 static int nearest_tower(const struct GameState *g, UnitTeam team,
                          float x, float y)
@@ -254,10 +245,11 @@ static float target_radius(const Unit *u, const Unit *units,
 static void acquire_target(Unit *u, Unit *units, const struct GameState *g)
 {
     // 只打建築（巨人／飛斧騎士／氣球）→ 最近的敵方建築（加農砲／電塔），
-    // 沒有建築就打最近敵塔
+    // 但「建築必須比最近敵塔更近」才打建築，否則直直往敵塔推進。
+    // 修正：原本無視距離鎖定最近建築，導致遠處電塔把單位吸過半個地圖。
     if (u->buildingsOnly) {
         int bestB = -1;
-        float bestD2 = 1e30f;
+        float bestBD2 = 1e30f;
         for (int i = 0; i < MAX_UNITS; i++) {
             const Unit *t = &units[i];
             if (!t->alive) continue;
@@ -265,9 +257,20 @@ static void acquire_target(Unit *u, Unit *units, const struct GameState *g)
             if (!t->isBuilding) continue;
             if (t->hidden) continue;   // 隱藏電塔：不能鎖定
             float d2 = dist2(u->x, u->y, t->x, t->y);
-            if (d2 < bestD2) { bestD2 = d2; bestB = i; }
+            if (d2 < bestBD2) { bestBD2 = d2; bestB = i; }
         }
-        if (bestB >= 0) {
+        // 最近敵塔距離（與建築比較用）
+        int side = enemy_side_of(u->team);
+        float towerD2 = 1e30f;
+        for (int i = 0; i < TOWERS_PER_SIDE; i++) {
+            if (!tower_alive(g, side, i)) continue;
+            float tx, ty;
+            tower_pos(side, i, &tx, &ty);
+            float d2 = dist2(u->x, u->y, tx, ty);
+            if (d2 < towerD2) towerD2 = d2;
+        }
+        // 建築引開：建築比最近敵塔更近 → 打建築；否則往敵塔
+        if (bestB >= 0 && bestBD2 < towerD2) {
             u->targetType = TARGET_UNIT;
             u->targetIndex = bestB;
             return;
@@ -278,28 +281,42 @@ static void acquire_target(Unit *u, Unit *units, const struct GameState *g)
         return;
     }
 
-    // 一般：索敵範圍內找最近可打的敵方小兵或建築
-    // （皇室戰爭規則：防禦建築會吸引附近敵方小兵，地面／飛行單位皆然；
-    //   建築「能否攻擊空中」只影響它開不打得到，不影響它吸不吸引；
-    //   隱藏電塔揭曉前不能被鎖定）
-    int bestUnit = -1;
-    float bestD2 = AGGRO_RANGE * AGGRO_RANGE;
+    // 一般：找「最近的敵方目標」（小兵或建築，取最近者）。
+    // 建築吸引保留：防禦建築（加農砲/電塔）會吸引附近敵兵，
+    // 但「更近的敵方小兵」優先，不會被較遠建築搶走（修正相鄰小兵被忽略）。
+    int bestB = -1, bestUnit = -1;
+    float bestBD2 = 1e30f, bestUnitD2 = 1e30f;
     for (int i = 0; i < MAX_UNITS; i++) {
         const Unit *t = &units[i];
         if (!t->alive) continue;
         if (t->team == u->team) continue;
         if (t->hidden) continue;                   // 隱藏電塔：不能鎖定
-        if (t->flying && !u->targetsAir) continue;   // 對空限制（只作用于 flying 小兵）
         float d2 = dist2(u->x, u->y, t->x, t->y);
-        if (d2 < bestD2) { bestD2 = d2; bestUnit = i; }
+        if (t->isBuilding) {
+            if (d2 < bestBD2) { bestBD2 = d2; bestB = i; }
+        } else {
+            if (t->flying && !u->targetsAir) continue;   // 對空限制（只作用於 flying 小兵）
+            if (d2 < bestUnitD2) { bestUnitD2 = d2; bestUnit = i; }
+        }
     }
-    if (bestUnit >= 0) {
+
+    bool unitInRange  = (bestUnit >= 0 && bestUnitD2 <= AGGRO_RANGE * AGGRO_RANGE);
+    bool buildInRange = (bestB    >= 0 && bestBD2    <= AGGRO_RANGE * AGGRO_RANGE);
+
+    // 建築吸引：建築在索敵範圍內，且（無小兵 或 建築比最近小兵更近）→ 打建築
+    if (buildInRange && (!unitInRange || bestBD2 < bestUnitD2)) {
+        u->targetType = TARGET_UNIT;
+        u->targetIndex = bestB;
+        return;
+    }
+    // 否則打最近的敵方小兵
+    if (unitInRange) {
         u->targetType = TARGET_UNIT;
         u->targetIndex = bestUnit;
         return;
     }
 
-    // 無小兵可打 → 往最近敵塔推進
+    // 無小兵／建築可打 → 往最近敵塔推進
     int t = nearest_tower(g, u->team, u->x, u->y);
     if (t >= 0) { u->targetType = TARGET_TOWER; u->targetIndex = t; }
     else u->targetType = TARGET_NONE;
@@ -337,9 +354,9 @@ static void perform_attack(Unit *u, Unit *units, struct GameState *g)
         t->hp -= u->damage;
         audio_play_sfx(SFX_UNIT_ATTACK);  // M4b: 攻擊音效
         if (melee)
-            fx_push(g, FX_MELEE, u->team, t->x, t->y, t->x, t->y, 0.18f);
+            fx_push(g, FX_MELEE, u->team, u->x, u->y, t->x, t->y, 0.30f);
         else
-            fx_push(g, FX_PROJECTILE, u->team, u->x, u->y, t->x, t->y, 0.22f);
+            fx_push(g, FX_PROJECTILE, u->team, u->x, u->y, t->x, t->y, 0.34f);
         if (t->hp <= 0.0f) units_kill(t, units, g);
         // M5a：濺射（以目標位置為中心）
         if (u->splashRadius > 0.0f)
@@ -355,9 +372,9 @@ static void perform_attack(Unit *u, Unit *units, struct GameState *g)
         float tx, ty;
         tower_pos(defSide, u->targetIndex, &tx, &ty);
         if (melee)
-            fx_push(g, FX_MELEE, u->team, tx, ty, tx, ty, 0.18f);
+            fx_push(g, FX_MELEE, u->team, u->x, u->y, tx, ty, 0.30f);
         else
-            fx_push(g, FX_PROJECTILE, u->team, u->x, u->y, tx, ty, 0.22f);
+            fx_push(g, FX_PROJECTILE, u->team, u->x, u->y, tx, ty, 0.34f);
     }
 }
 
@@ -446,6 +463,15 @@ void units_update(Unit *units, struct GameState *g, float dt)
         }
     }
 
+    // 1c. 自己蓋的建築隨時間自動掉血（加農砲／電塔；場上公主塔／國王塔不掉血）
+    // 掉血速率 = maxHp / BUILDING_LIFETIME → 約 30 秒融化（貼近真實 CR）
+    for (int i = 0; i < MAX_UNITS; i++) {
+        Unit *b = &units[i];
+        if (!b->alive || !b->isBuilding) continue;
+        b->hp -= (b->maxHp / BUILDING_LIFETIME) * dt;
+        if (b->hp <= 0.0f) units_kill(b, units, g);
+    }
+
     // 2. 小兵更新
     for (int i = 0; i < MAX_UNITS; i++) {
         Unit *u = &units[i];
@@ -457,11 +483,21 @@ void units_update(Unit *units, struct GameState *g, float dt)
             continue;
         }
 
-        // 目標失效 → 重新索敵
-        if (!target_valid(u, units, g)) {
-            acquire_target(u, units, g);
+        // 部署延遲：剛放下，短時間不能移動/攻擊/索敵（但可被攻擊）
+        if (u->deployTimer > 0.0f) {
+            u->deployTimer -= dt;
+            continue;
         }
+
+        // 每幀重新索敵（最近目標優先）：
+        // 修正「單位鎖定塔/建築後，無視進入索敵範圍的敵方小兵」的問題。
+        // 例：弓箭手鎖塔時，氣球飛到正旁邊卻不被攻擊。
+        acquire_target(u, units, g);
         if (u->targetType == TARGET_NONE) continue;   // 無目標，待機
+
+        // 建築吸引已由 acquire_target 依距離正確處理：
+        // 防禦建築在索敵範圍內、且比最近敵方小兵更近時才會被鎖定，
+        // 否則優先攻擊更近的敵方小兵（修正相鄰小兵被忽略的問題）。
 
         float tx, ty;
         if (!target_pos(u, units, g, &tx, &ty)) {

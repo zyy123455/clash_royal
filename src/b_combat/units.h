@@ -17,6 +17,14 @@
 // 小兵繪製/碰撞半徑（0.55 格）
 #define UNIT_RADIUS (0.55f * TILE_PX)
 
+// 部署延遲（皇室戰爭規則）：放卡後小兵需約 1 秒「部署時間」，
+// 在此期間不能移動／攻擊／索敵（但可被攻擊）。多隻交錯生成（每隻 +0.1 秒）。
+#define DEPLOY_DELAY   (1.0f)   // 基礎部署延遲（秒）
+#define DEPLOY_STAGGER (0.1f)   // 多隻交錯生成間隔（秒）
+
+// 開／關部署延遲（預設開）。headless 邏輯測試關掉，讓小兵立即行動。
+void units_set_deploy_delay(bool enabled);
+
 // 塔攻擊（11 級錦標賽標準）
 #define TOWER_DAMAGE 109.0f                    // 公主塔／國王塔傷害相同
 #define PRINCESS_TOWER_RANGE (7.5f * TILE_PX)  // 公主塔射程
@@ -57,6 +65,7 @@ typedef struct {
     float radius;           // 繪製半徑
     float splashRadius;     // M5a：攻擊濺射半徑（像素）；0 = 無濺射
     float stunTimer;        // M5a：眩暈剩餘秒數（>0 時無法移動/攻擊）
+    float deployTimer;      // 部署延遲剩餘秒數（>0 時無法移動/攻擊/索敵）
     float deathBombDamage;  // 氣球：死亡時範圍傷害；0 = 無
     float deathBombRadius;  // 氣球：死亡爆裂半徑（像素）
 

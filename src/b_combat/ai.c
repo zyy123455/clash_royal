@@ -21,6 +21,7 @@
 #include "units.h"
 #include "towers.h"
 #include <math.h>
+#include <time.h>
 
 // --- M7：難度參數表 ---
 typedef struct {
@@ -43,6 +44,7 @@ static const AiProfile AI_PROFILES[AI_DIFF_COUNT] = {
 // --- AI 狀態 ---
 static float thinkTimer = AI_PROFILES[AI_DIFF_NORMAL].firstDelay;
 static unsigned int rng = 24680u;
+static bool rngSeeded = false;   // true = 已用時間種子（每場不同）；false = 固定種子（測試用）
 static AIDifficulty difficulty = AI_DIFF_NORMAL;
 
 static const AiProfile *profile(void)
@@ -64,6 +66,18 @@ static float rnd_range(float a, float b)
 void ai_init(void)
 {
     thinkTimer = profile()->firstDelay;
+    // 每場用時間種子 → AI 隨機決策（失誤／選牌加權／法術落點）不再每場重播。
+    // 測試可先呼叫 ai_seed_fixed() 鎖定種子，確保可重現。
+    if (!rngSeeded) {
+        rng = (unsigned int)time(NULL);
+        if (rng == 0u) rng = 24680u;   // 時間解析失敗 → 退回固定種子
+    }
+}
+
+// 測試用：鎖定固定種子，讓 AI 決策可重現（在 ai_init 前呼叫）
+void ai_seed_fixed(void)
+{
+    rngSeeded = true;
     rng = 24680u;
 }
 

@@ -18,6 +18,12 @@
 #define PRINCESS_TOWER_HP 3052.0f
 #define KING_TOWER_HP     4824.0f
 
+// 自己蓋的建築（加農砲／電塔）隨時間自動掉血，約 BUILDING_LIFETIME 秒後融化。
+// 掉血速率 = maxHp / BUILDING_LIFETIME，所以不管血量高低都在相同時間消失
+// （貼近真實皇室戰爭：加農砲／電塔只存在約 30 秒）。
+// 場上公主塔／國王塔不掉血；只有玩家部署的建築會融化。
+#define BUILDING_LIFETIME    30.0f
+
 // --- 遊戲階段 ---
 typedef enum {
     PHASE_PLAYING,   // 進行中
@@ -31,7 +37,8 @@ typedef enum {
     END_NONE = 0,
     END_KING_TOWER,  // 國王塔被拆（直接勝／敗）
     END_CROWNS,      // 時間到，皇冠多者勝
-    END_DRAW         // 時間到，平手
+    END_TIEBREAKER,  // 加時平手→比最低血量塔（低者敗）
+    END_DRAW         // 時間到，平手（Tiebreaker 也完全相同時）
 } GameEndReason;
 
 // --- M6c：攻擊 FX 事件（純視覺）---
@@ -43,7 +50,8 @@ typedef enum {
     FX_MELEE = 0,    // 近戰揮擊（目標位置的弧光＋閃光）
     FX_PROJECTILE,   // 遠程攻擊（糖果球從攻擊者飛向目標）
     FX_TOWER_SHOT,   // 塔反擊（較大的糖果球）
-    FX_EXPLOSION     // 爆炸（氣球死亡爆裂： expanding 圓環）
+    FX_EXPLOSION,    // 爆炸（氣球死亡爆裂： expanding 圓環）
+    FX_DEATH         // 單位死亡：陣營色糖果爆米花＋擴散環＋星光
 } FxKind;
 
 typedef struct FxEvent {
@@ -55,6 +63,21 @@ typedef struct FxEvent {
     float life;      // 總壽命（秒）
     int team;        // 攻擊方（0=玩家 1=敵方；繪製用陣營色）
 } FxEvent;
+
+// --- 待生效法術（飛行中）---
+// 法術擲出後不立即生效：先註冊一筆 PendingSpell，
+// flight 秒後由 game_update_spells 落地結算（傷害／生成小兵）。
+//  Zap flight=0 → 出牌瞬間立即結算（不走此池）。
+#define PENDING_SPELL_MAX 8
+
+typedef struct {
+    bool     active;
+    CardType card;      // 法術卡牌（結算時讀數值）
+    int      side;      // 施法側（0=玩家 1=敵方）
+    float    x, y;      // 落點
+    float    t;         // 已流逝秒數
+    float    flight;    // 總飛行時間（秒）
+} PendingSpell;
 
 // --- 遊戲狀態 ---
 typedef struct GameState {
@@ -93,6 +116,9 @@ typedef struct GameState {
 
     // M6c：攻擊 FX 事件池（純視覺；render 只讀）
     FxEvent fx[FX_MAX];
+
+    // 待生效法術池（飛行中；落地才結算傷害／生成）
+    PendingSpell pendingSpells[PENDING_SPELL_MAX];
 } GameState;
 
 // 初始化遊戲（預設牌組）
@@ -103,6 +129,10 @@ void game_init_with_deck(GameState *g, const CardType *playerDeck);
 
 // 更新遊戲狀態（每幀呼叫，dt 為秒）
 void game_update(GameState *g, float dt);
+
+// 更新待生效法術：飛行時間到的法術落地結算（傷害／生成／勝負檢查）。
+// game_update 內部會自動呼叫；headless 測試可單獨呼叫以跳過 AI 干擾。
+void game_update_spells(GameState *g, float dt);
 
 // 嘗試出牌（玩家）：回傳 true 成功、false 失敗（圣水不足/位置非法）
 bool game_play_card(GameState *g, int handSlot, float x, float y);

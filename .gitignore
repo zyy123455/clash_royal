@@ -3,6 +3,7 @@
 *.obj
 game.exe
 test.exe
+raylib.dll
 
 # 配對包（由 game.exe + assets 重新打包，不進版控）
 CandyRoyale.zip
@@ -16,3 +17,6 @@ tools/*.exe
 # 系統暫存檔
 Thumbs.db
 Desktop.ini
+
+# selftest 截圖產物
+/*.png
