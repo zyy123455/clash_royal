@@ -9,6 +9,7 @@
 //      - 有威脅 → 防守部署（攔截／掩護塔）
 //      - 無威脅 → 進攻推進（橋頭集結，優先弱線）
 //   4. 圣水管理：空閒時存聖水（>=5 才進攻），被壓制時即時防守
+//      （A1：玩家低水時 AI 進攻門檻下調，把握壓制機會）
 //
 // M7：三級難度（AiProfile 參數表）
 //   Easy   —— 反應慢（首 3.0s、間隔 2.2~4.5s）、視野窄、法術門檻高、
@@ -41,6 +42,13 @@ static const AiProfile AI_PROFILES[AI_DIFF_COUNT] = {
     /* NORMAL */ { 2.0f,  1.2f,    2.8f,    6.0f,  400.0f, 200.0f, 5.0f, 1.00f, 0.00f },
     /* HARD   */ { 1.0f,  0.6f,    1.6f,    8.0f,  250.0f, 120.0f, 4.0f, 1.15f, 0.00f },
 };
+
+// --- A1：聖水優勢反應（進攻門檻）---
+// 玩家圣水低於 PUNISH_ELIXIR_THRESHOLD 時防守薄弱 →
+// AI 把進攻門檻下調 PUNISH_ELIXIR_REDUCTION（最低 2），把握機會壓制；
+// 否則照 usual 存圣水達 offenseElixir 才進攻。
+#define PUNISH_ELIXIR_THRESHOLD  3.0f   // 玩家「低水」判定線
+#define PUNISH_ELIXIR_REDUCTION  2.0f   // 進攻門檻下調量
 
 // --- AI 狀態 ---
 static float thinkTimer = AI_PROFILES[AI_DIFF_NORMAL].firstDelay;
@@ -323,6 +331,17 @@ static bool try_spells(GameState *g)
 
 // --- 法術打塔 ---
 
+// A1：依玩家聖水決定 AI 進攻門檻。
+// 玩家低水 → 防守薄弱，門檻下調把握機會；否則照 usual 存水到 offenseElixir。
+static float offense_elixir_need(const GameState *g)
+{
+    float need = profile()->offenseElixir;
+    if (g->elixir < PUNISH_ELIXIR_THRESHOLD) {
+        need = fmaxf(2.0f, need - PUNISH_ELIXIR_REDUCTION);
+    }
+    return need;
+}
+
 // 用「傷害法術」攻擊玩家塔（法術對塔傷害＝spellDamageTower，0 則用 spellDamage）。
 // 兩種目標：
 //   收頭（finishOnly=true）：塔血量 ≤ 法術對塔傷害 → 可直接擊殺拿皇冠。
@@ -337,7 +356,7 @@ static bool try_spells_on_tower(GameState *g, bool finishOnly)
         float dummyX, dummyY;
         if (find_threat(g, &dummyX, &dummyY) >= 0) return false;
         // 壓血：聖水未達進攻門檻 → 保留聖水（防守／進攻優先）
-        if (g->enemyElixir < profile()->offenseElixir) return false;
+        if (g->enemyElixir < offense_elixir_need(g)) return false;
     }
 
     for (int slot = 0; slot < HAND_SIZE; slot++) {
@@ -459,7 +478,8 @@ static bool try_troops(GameState *g)
         bestSlot = pick_defense_card(g, &cluster);
     } else {
         // --- 進攻：無威脅 → 橋頭集結，優先攻玩家公主塔較弱的那一路 ---
-        if (g->enemyElixir < profile()->offenseElixir) return false;   // 存聖水
+        // A1：玩家低水 → 門檻下調把握進攻機會
+        if (g->enemyElixir < offense_elixir_need(g)) return false;   // 存聖水
 
         float lhp = g->player.tower[TOWER_PRINCESS_L].destroyed ? 0.0f
                                                           : g->player.tower[TOWER_PRINCESS_L].hp;
@@ -497,7 +517,7 @@ static bool try_troops(GameState *g)
 // 回傳 true 表示已施放。
 static bool try_offense_barrel(GameState *g)
 {
-    if (g->enemyElixir < profile()->offenseElixir) return false;   // 與進攻一致：存聖水
+    if (g->enemyElixir < offense_elixir_need(g)) return false;   // 與進攻一致：存聖水
 
     // 找玩家最弱的存活塔（公主塔優先：血量最低者）
     int best = -1;
