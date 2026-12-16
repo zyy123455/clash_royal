@@ -485,6 +485,10 @@ void units_update(Unit *units, struct GameState *g, float dt)
         // M5a：眩暈中 — 不移動、不攻擊、不索敵
         if (u->stunTimer > 0.0f) {
             u->stunTimer -= dt;
+            // 眩暈中實際沒有移動：歸零速度向量，避免 AI 法術預判
+            // 以「殘留舊速度」外推位置（否則預判會漂移、法術落點失準）。
+            u->vx = 0.0f;
+            u->vy = 0.0f;
             continue;
         }
 
